@@ -1,0 +1,27 @@
+"""Pure-logic tests for defensive payload parsing."""
+from datetime import datetime
+
+from custom_components.lazuz._parse import as_list, parse_dt, reservation_start
+
+
+def test_as_list_variants():
+    assert as_list([{"a": 1}, "x", {"b": 2}]) == [{"a": 1}, {"b": 2}]
+    assert as_list({"reservations": [{"a": 1}]}) == [{"a": 1}]
+    assert as_list({"data": [{"a": 1}]}) == [{"a": 1}]
+    assert as_list({"nope": 1}) == []
+    assert as_list(42) == []
+
+
+def test_parse_dt():
+    assert parse_dt("2026-12-26T08:00:00") == datetime(2026, 12, 26, 8, 0)
+    assert parse_dt("2026-12-26T08:00:00Z").year == 2026
+    assert parse_dt(1797800000).year >= 2026
+    assert parse_dt(1797800000000).year >= 2026
+    assert parse_dt("not-a-date") is None
+    assert parse_dt(None) is None
+
+
+def test_reservation_start():
+    assert reservation_start({"start": "2026-12-26T08:00:00"}) == datetime(2026, 12, 26, 8, 0)
+    assert reservation_start({"startTime": "2026-12-26T09:00:00"}).hour == 9
+    assert reservation_start({"irrelevant": 1}) is None

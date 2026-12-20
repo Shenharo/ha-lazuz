@@ -1,16 +1,178 @@
 {
   "config": {
     "step": {
-      "user": {"title": "התחברות ל-Lazuz", "description": "בחר שרת והזן את מספר הטלפון שלך ב-Lazuz. יישלח קוד חד-פעמי ב-SMS.", "data": {"base_url": "שרת", "phone": "מספר טלפון"}},
-      "sms": {"title": "הזנת קוד SMS", "description": "הזן את הקוד החד-פעמי שנשלח לטלפון.", "data": {"code": "קוד SMS"}}
+      "user": {
+        "title": "התחברות ל-Lazuz",
+        "description": "בחרו שרת והזינו את מספר הטלפון שלכם ב-Lazuz. יישלח קוד חד-פעמי ב-SMS.",
+        "data": {
+          "base_url": "שרת",
+          "phone": "מספר טלפון",
+          "name": "שם (רשות)"
+        }
+      },
+      "sms": {
+        "title": "הזנת קוד SMS",
+        "description": "הזינו את הקוד החד-פעמי שנשלח לטלפון.",
+        "data": {
+          "code": "קוד SMS"
+        }
+      },
+      "reauth_confirm": {
+        "title": "התחברות מחדש ל-Lazuz",
+        "description": "תוקף ההתחברות פג. נשלח קוד SMS חדש אל {phone} כדי להתחבר שוב.",
+        "data": {}
+      }
     },
-    "error": {"sms_request_failed": "שליחת הקוד נכשלה. בדוק את מספר הטלפון והשרת.", "invalid_code": "הקוד נדחה.", "verify_failed": "האימות נכשל.", "unknown": "שגיאה בלתי צפויה. ראה יומן."},
-    "abort": {"already_configured": "מספר הטלפון הזה כבר מוגדר."}
+    "error": {
+      "sms_request_failed": "שליחת הקוד נכשלה. בדקו את מספר הטלפון והשרת.",
+      "invalid_code": "הקוד נדחה.",
+      "verify_failed": "האימות נכשל. נסו שוב.",
+      "unknown": "שגיאה בלתי צפויה. ראו יומן."
+    },
+    "abort": {
+      "already_configured": "מספר הטלפון הזה כבר מוגדר.",
+      "reauth_successful": "ההתחברות מחדש הצליחה."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "הגדרות Lazuz",
+        "description": "רשות: הגדירו מזהה מועדון מועדף כדי להפעיל את כפתור פתיחת הדלת וחיישן 'אפשר לפתוח דלת'.",
+        "data": {
+          "club_id": "מזהה מועדון מועדף"
+        }
+      }
+    }
   },
   "entity": {
-    "sensor": {"upcoming_reservations": {"name": "הזמנות קרובות"}, "next_reservation": {"name": "ההזמנה הבאה"}},
-    "binary_sensor": {"connectivity": {"name": "חיבור"}, "can_open_door": {"name": "אפשר לפתוח דלת"}},
-    "button": {"open_door": {"name": "פתח דלת"}},
-    "calendar": {"reservations": {"name": "הזמנות"}}
+    "sensor": {
+      "upcoming_reservations": {
+        "name": "הזמנות קרובות"
+      },
+      "next_reservation": {
+        "name": "ההזמנה הבאה"
+      }
+    },
+    "binary_sensor": {
+      "connectivity": {
+        "name": "חיבור"
+      },
+      "can_open_door": {
+        "name": "אפשר לפתוח דלת"
+      }
+    },
+    "button": {
+      "open_door": {
+        "name": "פתיחת דלת"
+      }
+    },
+    "calendar": {
+      "reservations": {
+        "name": "הזמנות"
+      }
+    }
+  },
+  "services": {
+    "find_court": {
+      "name": "מצא מגרש",
+      "description": "חיפוש מגרשים פנויים במועדונים שלך לפי ענף ספורט, תאריך וחלון זמן.",
+      "fields": {
+        "sport": {
+          "name": "ענף",
+          "description": "סוג מגרש/ענף בשם, למשל טניס או פאדל."
+        },
+        "date": {
+          "name": "תאריך",
+          "description": "יום לחיפוש (YYYY-MM-DD)."
+        },
+        "time_from": {
+          "name": "משעה",
+          "description": "שעת התחלה מוקדמת (HH:MM)."
+        },
+        "time_to": {
+          "name": "עד שעה",
+          "description": "שעת התחלה מאוחרת (HH:MM)."
+        },
+        "duration": {
+          "name": "משך",
+          "description": "אורך בדקות (ברירת מחדל 60)."
+        },
+        "club_id": {
+          "name": "מועדון",
+          "description": "להגביל למועדון אחד; השאירו ריק לשימוש במועדפים."
+        }
+      }
+    },
+    "query_availability": {
+      "name": "בדיקת זמינות",
+      "description": "מגרשים פנויים במועדון בודד בתאריך.",
+      "fields": {
+        "club_id": {
+          "name": "מזהה מועדון",
+          "description": "מזהה המועדון."
+        },
+        "date": {
+          "name": "תאריך",
+          "description": "YYYY-MM-DD."
+        },
+        "duration": {
+          "name": "משך",
+          "description": "דקות."
+        },
+        "court_type": {
+          "name": "סוג מגרש",
+          "description": "מזהה סוג המגרש."
+        }
+      }
+    },
+    "cancel_reservation": {
+      "name": "ביטול הזמנה",
+      "description": "ביטול הזמנה (בלתי הפיך).",
+      "fields": {
+        "res_id": {
+          "name": "מזהה הזמנה",
+          "description": "מזהה ההזמנה."
+        }
+      }
+    },
+    "open_door": {
+      "name": "פתיחת דלת",
+      "description": "פתיחת דלת מועדון (פעולה פיזית).",
+      "fields": {
+        "club_id": {
+          "name": "מזהה מועדון",
+          "description": "מזהה המועדון."
+        },
+        "res_id": {
+          "name": "מזהה הזמנה",
+          "description": "מזהה הזמנה (רשות)."
+        }
+      }
+    },
+    "get_charging_url": {
+      "name": "קבלת קישור תשלום",
+      "description": "קבלת קישור ההפניה לתשלום.",
+      "fields": {
+        "club_id": {
+          "name": "מזהה מועדון",
+          "description": "מזהה המועדון."
+        }
+      }
+    },
+    "pay_reservation": {
+      "name": "תשלום על הזמנה",
+      "description": "תשלום על הזמנה (מעביר כסף).",
+      "fields": {
+        "res_id": {
+          "name": "מזהה הזמנה",
+          "description": "מזהה ההזמנה."
+        },
+        "ticket_credit": {
+          "name": "קרדיט כרטיסייה",
+          "description": "קרדיט כרטיסייה (רשות)."
+        }
+      }
+    }
   }
 }

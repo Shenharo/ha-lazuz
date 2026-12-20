@@ -1,25 +1,73 @@
+find_court:
+  name: Find a court
+  description: >-
+    Find available court/booking slots across the user's Lazuz clubs. Designed for
+    natural-language use: given a sport and a day (and optionally a time window),
+    it searches the user's favorite clubs (or a specific club) and returns a
+    structured list of available options the assistant can present or act on.
+  fields:
+    sport:
+      name: Sport
+      description: >-
+        Sport / court type to look for, by name (e.g. "tennis", "padel",
+        "טניס", "פָדֵל"). Matched against the server's court-type catalog;
+        omit to search all types.
+      required: false
+      example: tennis
+      selector: {text: }
+    date:
+      name: Date
+      description: Day to search, as YYYY-MM-DD.
+      required: true
+      example: "2026-12-26"
+      selector: {text: }
+    time_from:
+      name: Earliest time
+      description: Earliest start time to include, as HH:MM (e.g. "08:00" for Friday morning).
+      required: false
+      example: "08:00"
+      selector: {text: }
+    time_to:
+      name: Latest time
+      description: Latest start time to include, as HH:MM.
+      required: false
+      example: "12:00"
+      selector: {text: }
+    duration:
+      name: Duration (minutes)
+      description: Desired slot length in minutes. Defaults to 60.
+      required: false
+      example: "60"
+      selector: {text: }
+    club_id:
+      name: Club
+      description: >-
+        Limit the search to one club by its id. Omit to search the user's
+        favorite clubs automatically.
+      required: false
+      selector: {text: }
 query_availability:
-  name: Query availability
-  description: Read available slots for a club (read-only).
+  name: Query availability (one club)
+  description: Return available slots for a single club on a date (read-only).
   fields:
     club_id: {name: Club ID, required: true, selector: {text: }}
     date: {name: Date (YYYY-MM-DD), required: true, selector: {text: }}
-    duration: {name: Duration, required: true, selector: {text: }}
-    court_type: {name: Court type, required: false, selector: {text: }}
+    duration: {name: Duration (minutes), required: false, selector: {text: }}
+    court_type: {name: Court type id, required: false, selector: {text: }}
 cancel_reservation:
   name: Cancel reservation
-  description: Cancel one of your reservations (irreversible).
+  description: "Cancel one of the user's reservations (irreversible)."
   fields:
     res_id: {name: Reservation ID, required: true, selector: {text: }}
 open_door:
   name: Open door
-  description: "PHYSICAL ACTION: open a club door via the access controller."
+  description: "PHYSICAL ACTION: opens a club door via the access controller."
   fields:
     club_id: {name: Club ID, required: true, selector: {text: }}
     res_id: {name: Reservation ID, required: false, selector: {text: }}
 get_charging_url:
   name: Get charging/payment URL
-  description: Fetch the payment redirect URL (read-only).
+  description: Fetch the payment redirect URL for a club (read-only).
   fields:
     club_id: {name: Club ID, required: false, selector: {text: }}
 pay_reservation:

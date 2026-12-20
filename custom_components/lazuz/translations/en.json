@@ -3,42 +3,176 @@
     "step": {
       "user": {
         "title": "Lazuz sign in",
-        "description": "Pick the server and enter your Lazuz phone number. A one-time SMS code will be sent to it.",
-        "data": {"base_url": "Server", "phone": "Phone number"}
+        "description": "Choose the server and enter your Lazuz phone number. A one-time SMS code will be sent to it.",
+        "data": {
+          "base_url": "Server",
+          "phone": "Phone number",
+          "name": "Name (optional)"
+        }
       },
       "sms": {
         "title": "Enter SMS code",
         "description": "Enter the one-time code sent to your phone.",
-        "data": {"code": "SMS code"}
+        "data": {
+          "code": "SMS code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Lazuz",
+        "description": "Your Lazuz session expired. Send a new SMS code to {phone} to sign in again.",
+        "data": {}
       }
     },
     "error": {
       "sms_request_failed": "Could not request an SMS code. Check the phone number and server.",
       "invalid_code": "The code was rejected.",
-      "verify_failed": "Verification failed.",
+      "verify_failed": "Verification failed. Please try again.",
       "unknown": "Unexpected error. See the logs."
     },
-    "abort": {"already_configured": "This phone number is already configured."}
+    "abort": {
+      "already_configured": "This phone number is already configured.",
+      "reauth_successful": "Re-authentication was successful."
+    }
   },
   "options": {
     "step": {
       "init": {
         "title": "Lazuz options",
-        "description": "Optional: set your preferred club ID to enable the door button and 'can open door' sensor.",
-        "data": {"club_id": "Preferred club ID"}
+        "description": "Optional: set your preferred club ID to enable the door button and the 'can open door' sensor.",
+        "data": {
+          "club_id": "Preferred club ID"
+        }
       }
     }
   },
   "entity": {
     "sensor": {
-      "upcoming_reservations": {"name": "Upcoming reservations"},
-      "next_reservation": {"name": "Next reservation"}
+      "upcoming_reservations": {
+        "name": "Upcoming reservations"
+      },
+      "next_reservation": {
+        "name": "Next reservation"
+      }
     },
     "binary_sensor": {
-      "connectivity": {"name": "Connectivity"},
-      "can_open_door": {"name": "Can open door"}
+      "connectivity": {
+        "name": "Connectivity"
+      },
+      "can_open_door": {
+        "name": "Can open door"
+      }
     },
-    "button": {"open_door": {"name": "Open door"}},
-    "calendar": {"reservations": {"name": "Reservations"}}
+    "button": {
+      "open_door": {
+        "name": "Open door"
+      }
+    },
+    "calendar": {
+      "reservations": {
+        "name": "Reservations"
+      }
+    }
+  },
+  "services": {
+    "find_court": {
+      "name": "Find a court",
+      "description": "Find available court slots across your clubs by sport, date and time window.",
+      "fields": {
+        "sport": {
+          "name": "Sport",
+          "description": "Sport / court type by name, e.g. tennis or padel."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Day to search (YYYY-MM-DD)."
+        },
+        "time_from": {
+          "name": "Earliest time",
+          "description": "Earliest start time (HH:MM)."
+        },
+        "time_to": {
+          "name": "Latest time",
+          "description": "Latest start time (HH:MM)."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Slot length in minutes (default 60)."
+        },
+        "club_id": {
+          "name": "Club",
+          "description": "Limit to one club; omit to use your favorites."
+        }
+      }
+    },
+    "query_availability": {
+      "name": "Query availability",
+      "description": "Available slots for one club on a date.",
+      "fields": {
+        "club_id": {
+          "name": "Club ID",
+          "description": "Club id."
+        },
+        "date": {
+          "name": "Date",
+          "description": "YYYY-MM-DD."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes."
+        },
+        "court_type": {
+          "name": "Court type",
+          "description": "Court-type id."
+        }
+      }
+    },
+    "cancel_reservation": {
+      "name": "Cancel reservation",
+      "description": "Cancel a reservation (irreversible).",
+      "fields": {
+        "res_id": {
+          "name": "Reservation ID",
+          "description": "Reservation id."
+        }
+      }
+    },
+    "open_door": {
+      "name": "Open door",
+      "description": "Open a club door (physical action).",
+      "fields": {
+        "club_id": {
+          "name": "Club ID",
+          "description": "Club id."
+        },
+        "res_id": {
+          "name": "Reservation ID",
+          "description": "Optional reservation id."
+        }
+      }
+    },
+    "get_charging_url": {
+      "name": "Get payment URL",
+      "description": "Fetch the payment redirect URL.",
+      "fields": {
+        "club_id": {
+          "name": "Club ID",
+          "description": "Club id."
+        }
+      }
+    },
+    "pay_reservation": {
+      "name": "Pay reservation",
+      "description": "Pay for a reservation (moves money).",
+      "fields": {
+        "res_id": {
+          "name": "Reservation ID",
+          "description": "Reservation id."
+        },
+        "ticket_credit": {
+          "name": "Ticket credit",
+          "description": "Optional ticket credit."
+        }
+      }
+    }
   }
 }
