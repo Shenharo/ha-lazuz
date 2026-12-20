@@ -1,0 +1,30 @@
+query_availability:
+  name: Query availability
+  description: Read available slots for a club (read-only).
+  fields:
+    club_id: {name: Club ID, required: true, selector: {text: }}
+    date: {name: Date (YYYY-MM-DD), required: true, selector: {text: }}
+    duration: {name: Duration, required: true, selector: {text: }}
+    court_type: {name: Court type, required: false, selector: {text: }}
+cancel_reservation:
+  name: Cancel reservation
+  description: Cancel one of your reservations (irreversible).
+  fields:
+    res_id: {name: Reservation ID, required: true, selector: {text: }}
+open_door:
+  name: Open door
+  description: "PHYSICAL ACTION: open a club door via the access controller."
+  fields:
+    club_id: {name: Club ID, required: true, selector: {text: }}
+    res_id: {name: Reservation ID, required: false, selector: {text: }}
+get_charging_url:
+  name: Get charging/payment URL
+  description: Fetch the payment redirect URL (read-only).
+  fields:
+    club_id: {name: Club ID, required: false, selector: {text: }}
+pay_reservation:
+  name: Pay reservation
+  description: "MOVES MONEY: pays for a reservation with the saved payment method."
+  fields:
+    res_id: {name: Reservation ID, required: true, selector: {text: }}
+    ticket_credit: {name: Ticket credit, required: false, selector: {text: }}

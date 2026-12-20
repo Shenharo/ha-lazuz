@@ -1,0 +1,44 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lazuz sign in",
+        "description": "Pick the server and enter your Lazuz phone number. A one-time SMS code will be sent to it.",
+        "data": {"base_url": "Server", "phone": "Phone number"}
+      },
+      "sms": {
+        "title": "Enter SMS code",
+        "description": "Enter the one-time code sent to your phone.",
+        "data": {"code": "SMS code"}
+      }
+    },
+    "error": {
+      "sms_request_failed": "Could not request an SMS code. Check the phone number and server.",
+      "invalid_code": "The code was rejected.",
+      "verify_failed": "Verification failed.",
+      "unknown": "Unexpected error. See the logs."
+    },
+    "abort": {"already_configured": "This phone number is already configured."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lazuz options",
+        "description": "Optional: set your preferred club ID to enable the door button and 'can open door' sensor.",
+        "data": {"club_id": "Preferred club ID"}
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "upcoming_reservations": {"name": "Upcoming reservations"},
+      "next_reservation": {"name": "Next reservation"}
+    },
+    "binary_sensor": {
+      "connectivity": {"name": "Connectivity"},
+      "can_open_door": {"name": "Can open door"}
+    },
+    "button": {"open_door": {"name": "Open door"}},
+    "calendar": {"reservations": {"name": "Reservations"}}
+  }
+}

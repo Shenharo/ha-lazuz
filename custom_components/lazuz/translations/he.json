@@ -1,0 +1,16 @@
+{
+  "config": {
+    "step": {
+      "user": {"title": "התחברות ל-Lazuz", "description": "בחר שרת והזן את מספר הטלפון שלך ב-Lazuz. יישלח קוד חד-פעמי ב-SMS.", "data": {"base_url": "שרת", "phone": "מספר טלפון"}},
+      "sms": {"title": "הזנת קוד SMS", "description": "הזן את הקוד החד-פעמי שנשלח לטלפון.", "data": {"code": "קוד SMS"}}
+    },
+    "error": {"sms_request_failed": "שליחת הקוד נכשלה. בדוק את מספר הטלפון והשרת.", "invalid_code": "הקוד נדחה.", "verify_failed": "האימות נכשל.", "unknown": "שגיאה בלתי צפויה. ראה יומן."},
+    "abort": {"already_configured": "מספר הטלפון הזה כבר מוגדר."}
+  },
+  "entity": {
+    "sensor": {"upcoming_reservations": {"name": "הזמנות קרובות"}, "next_reservation": {"name": "ההזמנה הבאה"}},
+    "binary_sensor": {"connectivity": {"name": "חיבור"}, "can_open_door": {"name": "אפשר לפתוח דלת"}},
+    "button": {"open_door": {"name": "פתח דלת"}},
+    "calendar": {"reservations": {"name": "הזמנות"}}
+  }
+}

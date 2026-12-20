@@ -1,0 +1,12 @@
+{
+  "domain": "lazuz",
+  "name": "Lazuz",
+  "version": "0.1.0",
+  "documentation": "https://github.com/omer/lazuz-ha",
+  "issue_tracker": "https://github.com/omer/lazuz-ha/issues",
+  "codeowners": [],
+  "config_flow": true,
+  "iot_class": "cloud_polling",
+  "integration_type": "service",
+  "requirements": []
+}

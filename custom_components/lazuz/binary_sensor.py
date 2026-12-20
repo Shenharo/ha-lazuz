@@ -1,0 +1,46 @@
+"""Lazuz binary sensors."""
+from __future__ import annotations
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from . import LazuzConfigEntry
+from .entity import LazuzEntity
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry, add: AddEntitiesCallback) -> None:
+    coord = entry.runtime_data.coordinator
+    entities = [LazuzConnectivity(coord)]
+    if coord.club_id:
+        entities.append(LazuzCanOpenDoor(coord))
+    add(entities)
+
+
+class LazuzConnectivity(LazuzEntity, BinarySensorEntity):
+    _attr_translation_key = "connectivity"
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self.coordinator.entry.entry_id}_connectivity"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.data.get("health") is not None
+
+
+class LazuzCanOpenDoor(LazuzEntity, BinarySensorEntity):
+    _attr_translation_key = "can_open_door"
+    _attr_icon = "mdi:door"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self.coordinator.entry.entry_id}_can_open_door"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.data.get("can_open_door"))

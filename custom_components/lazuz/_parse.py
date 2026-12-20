@@ -1,0 +1,54 @@
+"""Defensive parsing of unknown-shape API payloads (verify shapes with live data)."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+_LIST_KEYS = ("reservations", "data", "items", "result", "results")
+_START_KEYS = ("start", "startTime", "start_time", "from", "date", "reservationDate", "dateTime")
+_END_KEYS = ("end", "endTime", "end_time", "to", "finish")
+_TITLE_KEYS = ("clubName", "club_name", "title", "name", "courtName", "court_type")
+
+
+def as_list(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [x for x in payload if isinstance(x, dict)]
+    if isinstance(payload, dict):
+        for key in _LIST_KEYS:
+            if isinstance(payload.get(key), list):
+                return [x for x in payload[key] if isinstance(x, dict)]
+    return []
+
+
+def _first(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for k in keys:
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def parse_dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            ts = float(value)
+            if ts > 1e12:  # milliseconds
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts)
+        s = str(value).replace("Z", "+00:00")
+        return datetime.fromisoformat(s)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def reservation_start(r: dict[str, Any]) -> datetime | None:
+    return parse_dt(_first(r, _START_KEYS))
+
+
+def reservation_end(r: dict[str, Any]) -> datetime | None:
+    return parse_dt(_first(r, _END_KEYS))
+
+
+def reservation_title(r: dict[str, Any]) -> str:
+    return str(_first(r, _TITLE_KEYS) or "Reservation")
