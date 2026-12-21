@@ -5,7 +5,7 @@ find_court relies on, with fabricated payloads shaped like the real endpoints.
 """
 from __future__ import annotations
 
-from custom_components.lazuz import (
+from custom_components.lazuz._search import (
     _as_list,
     _availability_times,
     _club_price,

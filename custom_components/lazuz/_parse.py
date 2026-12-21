@@ -10,14 +10,24 @@ _END_KEYS = ("end", "endTime", "end_time", "to", "finish")
 _TITLE_KEYS = ("clubName", "club_name", "title", "name", "courtName", "court_type")
 
 
-def as_list(payload: Any) -> list[dict[str, Any]]:
+def pick_list(payload: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    """First list-of-dicts in ``payload``: the payload itself, or under one of ``keys``.
+
+    The single source of the "unwrap a loosely-shaped payload" logic. Callers
+    differ only in which wrapper keys they expect (reservations vs clubs vs
+    favorites), so each passes its own ``keys`` rather than copying the loop.
+    """
     if isinstance(payload, list):
         return [x for x in payload if isinstance(x, dict)]
     if isinstance(payload, dict):
-        for key in _LIST_KEYS:
+        for key in keys:
             if isinstance(payload.get(key), list):
                 return [x for x in payload[key] if isinstance(x, dict)]
     return []
+
+
+def as_list(payload: Any) -> list[dict[str, Any]]:
+    return pick_list(payload, _LIST_KEYS)
 
 
 def _first(d: dict[str, Any], keys: tuple[str, ...]) -> Any:

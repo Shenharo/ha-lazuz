@@ -1,0 +1,118 @@
+"""Account resolution and cross-account reservation merging.
+
+The cross-account guard lives here: picking which account an account-specific
+action runs as, and refusing to guess when more than one is configured.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+
+from ._parse import as_list, reservation_start, reservation_title
+from .const import CONF_LABEL, CONF_NAME, CONF_PHONE, DOMAIN
+from .entity import account_label
+from .models import LazuzConfigEntry, LazuzRuntimeData
+
+
+def _loaded_entries(hass: HomeAssistant) -> list[LazuzConfigEntry]:
+    return [e for e in hass.config_entries.async_entries(DOMAIN)
+            if getattr(e, "runtime_data", None)]
+
+
+def _account_labels(entries: list[LazuzConfigEntry]) -> str:
+    """Human list of configured account labels, for 'which account?' errors."""
+    names = [account_label(e) or e.title or e.entry_id for e in entries]
+    return ", ".join(n for n in names if n)
+
+
+def _resolve_entry(
+    hass: HomeAssistant, account: str | None = None, *, require_explicit: bool = False
+) -> LazuzConfigEntry:
+    """Pick which account an account-specific action runs as.
+
+    Availability is public, so searching does not use this. Booking, cancelling,
+    paying and door access do: each acts on one person's account and MUST run
+    against only that account's token — never silently fall back to another
+    person's. ``account`` may be a label, first name, phone (or its last digits),
+    entry title or entry id.
+
+    With ``require_explicit`` (every account-specific action), when more than one
+    account is configured an ``account`` MUST be given: there is no default, so
+    one person can never book, cancel or pay as another by omission. The matched
+    entry is the ONLY token used downstream, so a cross-account action is
+    impossible without naming — and misnaming — the other account on purpose.
+    """
+    entries = _loaded_entries(hass)
+    if not entries:
+        raise HomeAssistantError("No configured Lazuz account is loaded")
+    if account not in (None, ""):
+        acc = str(account).strip().lower()
+        for e in entries:
+            label = (e.data.get(CONF_LABEL) or e.options.get(CONF_LABEL) or "").strip().lower()
+            name = (e.data.get(CONF_NAME) or "").strip().lower()
+            first = name.split()[0] if name else ""
+            phone = str(e.data.get(CONF_PHONE) or "")
+            title = (e.title or "").lower()
+            if acc and acc in {label, name, first, e.entry_id.lower(), title}:
+                return e
+            if phone and acc and phone.endswith(acc):
+                return e
+        raise HomeAssistantError(
+            f"No Lazuz account matches '{account}'. Configured: {_account_labels(entries)}"
+        )
+    if require_explicit and len(entries) > 1:
+        raise HomeAssistantError(
+            "More than one Lazuz account is configured, so this action needs an "
+            f"explicit 'account' (one of: {_account_labels(entries)}). Refusing to "
+            "guess whose account to act on."
+        )
+    return entries[0]
+
+
+def _resolve_runtime(
+    hass: HomeAssistant, account: str | None = None, *, require_explicit: bool = False
+) -> LazuzRuntimeData:
+    """As ``_resolve_entry``, returning the matched account's runtime data."""
+    return _resolve_entry(hass, account, require_explicit=require_explicit).runtime_data
+
+
+def _first_runtime(hass: HomeAssistant) -> LazuzRuntimeData:
+    """Any account's runtime, for PUBLIC availability lookups only.
+
+    Court availability is identical whoever asks (verified: the endpoints carry
+    no per-user filter), so a search may use any loaded token. Never use this for
+    an account-specific action — those go through ``require_explicit``.
+    """
+    return _resolve_runtime(hass)
+
+
+def _collect_reservations(
+    entries: list[LazuzConfigEntry], now: datetime, include_past: bool = False
+) -> list[dict[str, Any]]:
+    """Merge reservations from several accounts, each row tagged by its owner.
+
+    Both household members see both accounts' bookings (Omer's choice), so the
+    owner must be unambiguous: every row carries ``account`` (the owner's label).
+    Each account's own token already fetched its own list — this only merges.
+    """
+    rows: list[dict[str, Any]] = []
+    for e in entries:
+        label = account_label(e) or e.title
+        for r in as_list(e.runtime_data.coordinator.data.get("reservations")):
+            start = reservation_start(r)
+            if start is not None and start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if not include_past and (start is None or start < now):
+                continue
+            rows.append({
+                "account": label,
+                "account_entry_id": e.entry_id,
+                "title": reservation_title(r),
+                "start": start.isoformat() if start else None,
+                "raw": r,
+            })
+    rows.sort(key=lambda x: x["start"] or "")
+    return rows

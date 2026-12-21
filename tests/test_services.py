@@ -12,7 +12,7 @@ import pytest
 
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.lazuz import (
+from custom_components.lazuz._resolve import (
     _account_labels,
     _collect_reservations,
     _resolve_entry,

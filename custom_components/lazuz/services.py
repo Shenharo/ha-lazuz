@@ -1,0 +1,246 @@
+"""Lazuz service registration and handlers."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, cast
+
+import voluptuous as vol
+
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.helpers import config_validation as cv
+
+from ._resolve import (
+    _collect_reservations,
+    _first_runtime,
+    _loaded_entries,
+    _resolve_entry,
+    _resolve_runtime,
+)
+from ._search import (
+    _dedup_options,
+    _favorite_club_ids,
+    _resolve_court_type,
+    search_known_clubs,
+    search_nearby,
+)
+from .booking import get_manager, prepare_booking
+from .const import CONF_NOTIFY_SERVICE, DOMAIN
+from .entity import account_label
+
+SERVICES = (
+    "find_court", "query_availability", "query_reservations", "cancel_reservation",
+    "open_door", "get_charging_url", "pay_reservation", "request_book",
+    "request_cancel", "confirm_request",
+)
+
+
+def async_unregister_services(hass: HomeAssistant) -> None:
+    for svc in SERVICES:
+        if hass.services.has_service(DOMAIN, svc):
+            hass.services.async_remove(DOMAIN, svc)
+
+
+def async_register_services(hass: HomeAssistant) -> None:
+    if hass.services.has_service(DOMAIN, "find_court"):
+        return
+
+    async def _find_court(call: ServiceCall) -> ServiceResponse:
+        rt = _first_runtime(hass)
+        client, coordinator = rt.client, rt.coordinator
+        sport = call.data.get("sport")
+        date = call.data["date"]
+        duration = str(call.data.get("duration", 60))
+        time_from = call.data.get("time_from")
+        time_to = call.data.get("time_to")
+        court_type, category = _resolve_court_type(coordinator, sport)
+
+        lat = call.data.get("lat")
+        lng = call.data.get("lng")
+        explicit_club = call.data.get("club_id")
+        favs = [] if explicit_club else _favorite_club_ids(coordinator)
+        # "find me a court near me": default to HA's own home location.
+        if not explicit_club and not favs and (lat is None or lng is None):
+            lat = hass.config.latitude if lat is None else lat
+            lng = hass.config.longitude if lng is None else lng
+
+        clubs_found: list[dict[str, Any]] = []
+        if lat is not None and lng is not None and not explicit_club:
+            clubs_found, options, errors = await search_nearby(
+                client, lat=lat, lng=lng, court_type=court_type, category=category,
+                date=date, duration=duration, time_from=time_from, time_to=time_to,
+                check_nearest=call.data.get("check_nearest", 15))
+        else:
+            club_ids = [explicit_club] if explicit_club else favs
+            options, errors = await search_known_clubs(
+                client, club_ids, court_type=court_type, date=date, duration=duration,
+                time_from=time_from, time_to=time_to)
+
+        options = _dedup_options(options)
+        options.sort(key=lambda o: (o.get("distance") if isinstance(o.get("distance"), (int, float)) else 1e12,
+                                    o.get("time") or ""))
+        return cast("ServiceResponse", {
+            "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
+                      "time_from": time_from, "time_to": time_to, "duration": duration,
+                      "lat": lat, "lng": lng},
+            "count": len(options),
+            "clubs_found": clubs_found,
+            "options": options,
+            "errors": errors,
+        })
+
+    async def _query_availability(call: ServiceCall) -> ServiceResponse:
+        rt = _first_runtime(hass)
+        slots = await rt.client.async_available_slots(
+            call.data["club_id"], call.data["date"], str(call.data.get("duration", 60)),
+            call.data.get("court_type"),
+        )
+        return {"slots": slots}
+
+    async def _cancel_reservation(call: ServiceCall) -> None:
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
+        await rt.client.async_cancel_reservation(call.data["res_id"])
+
+    async def _open_door(call: ServiceCall) -> None:
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
+        await rt.client.async_open_door(call.data["club_id"], call.data.get("res_id"))
+
+    async def _get_charging_url(call: ServiceCall) -> ServiceResponse:
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
+        url = await rt.client.async_get_charging_url(call.data.get("club_id", "15"))
+        return {"result": url}
+
+    async def _pay_reservation(call: ServiceCall) -> None:
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
+        await rt.client.async_pay_reservation(call.data["res_id"], call.data.get("ticket_credit"))
+
+    async def _query_reservations(call: ServiceCall) -> ServiceResponse:
+        """All upcoming reservations across every account, each tagged by owner.
+
+        Both household members see both accounts' bookings (Omer's choice), so
+        each row carries ``account`` = the owner's label, making whose-is-whose
+        unambiguous. Each account's own token already fetched its own list; this
+        only merges them for display.
+        """
+        include_past = bool(call.data.get("include_past", False))
+        wanted = call.data.get("account")
+        entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
+        rows = _collect_reservations(entries, datetime.now(timezone.utc), include_past)
+        return cast("ServiceResponse", {"count": len(rows), "reservations": rows})
+
+    async def _request_book(call: ServiceCall) -> ServiceResponse:
+        """Create a booking REQUEST — pushes a confirm notification, books nothing.
+
+        The reservation is created only if the account owner taps "Confirm" on the
+        phone, within a few minutes. Defaults to a dry run until the create payload
+        is verified against the app (see booking.build_reservation_payload).
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        sport = call.data.get("sport") or "מגרש"
+        club = call.data.get("club_name") or call.data.get("club_id")
+        date = call.data["date"]
+        tstart = call.data["time"]
+        summary = f"להזמין {sport} ב-{club}, {date} בשעה {tstart}? (חשבון: {label})"
+        params = {
+            "club_id": call.data.get("club_id"),
+            "court_id": call.data.get("court_id"),
+            "court_type": call.data.get("court_type"),
+            "date": date,
+            "start_time": tstart,
+            "duration": call.data.get("duration", 60),
+            "price": call.data.get("price"),
+            "title": call.data.get("title", ""),
+            # user/club choices — passed through when given, else left for the guard
+            "booking_type": call.data.get("booking_type"),
+            "gameType": call.data.get("game_type"),
+            "chargingTypeId": call.data.get("charging_type_id"),
+        }
+        # Fill the runtime-sourced values in the app's own pattern (reads only:
+        # user id, concrete court_id, charging default, check-price). Never books.
+        params = await prepare_booking(entry, params)
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="book", entry_id=entry.entry_id, params=params, summary=summary,
+            dry_run=bool(call.data.get("dry_run", True)), notify_service=notify_service,
+        )
+
+    async def _request_cancel(call: ServiceCall) -> ServiceResponse:
+        """Create a cancellation REQUEST — pushes a confirm notification, cancels nothing.
+
+        The cancellation runs only if the account owner taps "Confirm".
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        summary = f"לבטל הזמנה? (חשבון: {label})"
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="cancel", entry_id=entry.entry_id,
+            params={"res_id": call.data["res_id"]}, summary=summary,
+            dry_run=bool(call.data.get("dry_run", False)), notify_service=notify_service,
+        )
+
+    async def _confirm_request(call: ServiceCall) -> ServiceResponse:
+        """Execute a pending request by id (for a dashboard confirm button).
+
+        Not exposed to the assistant; the normal path is the phone-tap action.
+        """
+        result = await get_manager(hass).async_confirm(call.data["request_id"])
+        return {"result": result}
+
+    reg = hass.services.async_register
+    reg(DOMAIN, "find_court", _find_court, schema=vol.Schema({
+        vol.Optional("sport"): cv.string,
+        vol.Required("date"): cv.string,
+        vol.Optional("time_from"): cv.string,
+        vol.Optional("time_to"): cv.string,
+        vol.Optional("duration"): cv.string,
+        vol.Optional("club_id"): cv.string,
+        vol.Optional("lat"): vol.Coerce(float),
+        vol.Optional("lng"): vol.Coerce(float),
+        vol.Optional("check_nearest"): vol.Coerce(int),
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "query_availability", _query_availability, schema=vol.Schema({
+        vol.Required("club_id"): cv.string, vol.Required("date"): cv.string,
+        vol.Optional("duration"): cv.string, vol.Optional("court_type"): cv.string,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "cancel_reservation", _cancel_reservation,
+        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("account"): cv.string}))
+    reg(DOMAIN, "open_door", _open_door,
+        schema=vol.Schema({vol.Required("club_id"): cv.string, vol.Optional("res_id"): cv.string,
+                           vol.Optional("account"): cv.string}))
+    reg(DOMAIN, "get_charging_url", _get_charging_url,
+        schema=vol.Schema({vol.Optional("club_id"): cv.string, vol.Optional("account"): cv.string}),
+        supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "pay_reservation", _pay_reservation,
+        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("ticket_credit"): cv.string,
+                           vol.Optional("account"): cv.string}))
+    reg(DOMAIN, "query_reservations", _query_reservations, schema=vol.Schema({
+        vol.Optional("account"): cv.string, vol.Optional("include_past"): cv.boolean,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "request_book", _request_book, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Optional("sport"): cv.string,
+        vol.Required("club_id"): cv.string,
+        vol.Optional("club_name"): cv.string,
+        vol.Optional("court_id"): cv.string,
+        vol.Optional("court_type"): cv.string,
+        vol.Required("date"): cv.string,
+        vol.Required("time"): cv.string,
+        vol.Optional("duration"): cv.string,
+        vol.Optional("price"): cv.string,
+        vol.Optional("title"): cv.string,
+        vol.Optional("booking_type"): cv.string,
+        vol.Optional("game_type"): cv.string,
+        vol.Optional("charging_type_id"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "request_cancel", _request_cancel, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Required("res_id"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "confirm_request", _confirm_request, schema=vol.Schema({
+        vol.Required("request_id"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
