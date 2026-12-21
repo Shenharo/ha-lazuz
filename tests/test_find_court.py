@@ -135,7 +135,7 @@ class _SettingsClient:
         self._hours = hours_by_club
         self.looked_up: list = []
 
-    async def async_booking_settings(self, club_id):
+    async def async_club_settings(self, club_id):
         self.looked_up.append(club_id)
         h = self._hours.get(club_id)
         return {"cancelation_time": h} if h is not None else {}

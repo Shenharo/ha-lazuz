@@ -279,6 +279,13 @@ async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
                 if is_paid is not None:
                     p.setdefault("is_paid_reservation", is_paid)
             hours = cancelation_hours(settings)
+            if hours is None:
+                # cancelation_time lives in the club-settings endpoint, not the
+                # booking/settings (payment) one; fetch it the way the app reads it.
+                try:
+                    hours = cancelation_hours(await client.async_club_settings(p["club_id"]))
+                except LazuzError as err:
+                    _LOGGER.debug("club-settings lookup failed: %s", err)
             if hours is not None:
                 p.setdefault("cancelation_hours", hours)
 

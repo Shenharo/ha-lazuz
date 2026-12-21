@@ -317,7 +317,7 @@ async def enrich_cancellation(
     hours_by_club: dict[Any, Any] = {}
     for cid in club_ids[:max_clubs]:
         try:
-            settings = await client.async_booking_settings(cid)
+            settings = await client.async_club_settings(cid)
         except Exception:  # noqa: BLE001
             continue
         hours = cancelation_hours(settings)

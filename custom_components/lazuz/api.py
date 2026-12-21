@@ -393,6 +393,16 @@ class LazuzClient:
                     "court_type": court_type, "category": category},
         )
 
+    async def async_club_settings(self, club_id: Any) -> Any:
+        """GET /client-app/club-settings/ — the club's ClubSettings.
+
+        Carries cancelation_time (hours before start) among other per-club rules;
+        this is where the app reads the cancellation window, distinct from the
+        booking/settings (payment-options) endpoint.
+        """
+        return await self._request(
+            "GET", "/client-app/club-settings/", params={"club_id": club_id})
+
     async def async_search_clubs(self, term: str) -> Any:
         """Text search for clubs by name or place, as the app's search box does.
 

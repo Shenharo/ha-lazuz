@@ -331,6 +331,7 @@ def _entry_with_client(user_id=99, slots=None, settings=None, price_resp=None):
             return_value=slots or {"courts": [{"courtId": 501, "availbleTimeSlot": ["20:00:00", "21:00:00"]}]}),
         async_booking_settings=AsyncMock(
             return_value=settings or {"paymentOptions": [{"chargingTypeId": 7, "is_paid_reservation": False}]}),
+        async_club_settings=AsyncMock(return_value={"cancelation_time": 24}),
         async_check_price=AsyncMock(return_value=price_resp or {"price": 35, "fullPrice": 40}),
     )
     return SimpleNamespace(
@@ -351,6 +352,7 @@ async def test_prepare_booking_fills_runtime_values_and_satisfies_guard():
     assert p["start_date"] == "2026-12-22" and p["end_date"] == "2026-12-22"
     assert p["end_time"] == "21:00"
     assert p["chargingTypeId"] == 7
+    assert p["cancelation_hours"] == 24
     assert p["price"] == 35
     # with the user/club choices supplied, the body is now complete
     assert booking._missing_for_real_booking(p) == []
@@ -361,6 +363,7 @@ async def test_prepare_booking_is_soft_on_api_errors():
     client = SimpleNamespace(
         async_available_slots=AsyncMock(side_effect=LazuzApiError("x")),
         async_booking_settings=AsyncMock(side_effect=LazuzApiError("x")),
+        async_club_settings=AsyncMock(side_effect=LazuzApiError("x")),
         async_check_price=AsyncMock(side_effect=LazuzApiError("x")),
     )
     entry = SimpleNamespace(data={CONF_USER: {"user_id": 5}},
