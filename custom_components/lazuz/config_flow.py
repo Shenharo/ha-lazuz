@@ -61,7 +61,7 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         """Trigger the SMS. Returns {} on success or {'base': error} on failure."""
         assert self._client and self._phone
         try:
-            await self._client.async_request_sms(self._phone, self._client.build_signup_user(self._phone, self._name))
+            await self._client.async_request_sms(self._phone, self._name or "")
         except LazuzAuthError as err:
             _LOGGER.error("signup-sms rejected: %s", err)
             return {"base": "sms_request_failed"}
@@ -78,17 +78,21 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._base_url = user_input[CONF_BASE_URL]
             self._phone = normalize_phone_il(str(user_input[CONF_PHONE]))
-            self._name = user_input.get(CONF_NAME) or None
-            self._device_id = self._device_id or uuid.uuid4().hex
-            self._client = self._new_client()
-            errors = await self._send_sms()
-            if not errors:
-                return await self.async_step_sms()
+            self._name = str(user_input.get(CONF_NAME, "")).strip()
+            if not self._name:
+                # The server splits user.name on verification, so it must be set.
+                errors["base"] = "name_required"
+            else:
+                self._device_id = self._device_id or uuid.uuid4().hex
+                self._client = self._new_client()
+                errors = await self._send_sms()
+                if not errors:
+                    return await self.async_step_sms()
 
         schema = vol.Schema({
             vol.Required(CONF_BASE_URL, default=DEFAULT_BASE): vol.In(BASE_CHOICES),
             vol.Required(CONF_PHONE): str,
-            vol.Optional(CONF_NAME): str,
+            vol.Required(CONF_NAME): str,
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
@@ -98,7 +102,7 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
             code = str(user_input[CONF_CODE]).strip()
             try:
                 resp = await self._client.async_verify_sms(
-                    self._phone, code, self._client.build_signup_user(self._phone, self._name)
+                    self._phone, code, self._name or ""
                 )
             except LazuzAuthError as err:
                 _LOGGER.error("verification rejected: %s", err)

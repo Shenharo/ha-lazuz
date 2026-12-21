@@ -7,9 +7,13 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
 from . import LazuzConfigEntry
-from .const import CONF_ACCESS_TOKEN, CONF_PHONE, CONF_REFRESH_TOKEN, CONF_USER
+from .const import CONF_ACCESS_TOKEN, CONF_NAME, CONF_PHONE, CONF_REFRESH_TOKEN, CONF_USER
 
-TO_REDACT = {CONF_ACCESS_TOKEN, CONF_REFRESH_TOKEN, CONF_PHONE, CONF_USER, "token", "refreshToken", "phone"}
+TO_REDACT = {
+    CONF_ACCESS_TOKEN, CONF_REFRESH_TOKEN, CONF_PHONE, CONF_USER, CONF_NAME,
+    "token", "refreshToken", "phone", "name", "email", "device_id",
+    "x-session-id", "x-current-token", "Authorization",
+}
 
 
 async def async_get_config_entry_diagnostics(

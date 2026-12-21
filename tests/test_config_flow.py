@@ -13,7 +13,6 @@ FAKE_E164 = "+972500000000"
 
 def _mock_client():
     client = AsyncMock()
-    client.build_signup_user = lambda phone, name=None: {"phone": phone}
     client.tokens = {"access_token": "AT", "refresh_token": "RT"}
     client.async_request_sms = AsyncMock(return_value={"ok": True})
     client.async_verify_sms = AsyncMock(return_value={"user": {"token": "AT", "refreshToken": "RT"}})
@@ -26,7 +25,7 @@ async def test_user_flow_success(hass):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
         assert result["type"] == FlowResultType.FORM
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"base_url": "https://server.lazuz.co.il", "phone": FAKE_LOCAL}
+            result["flow_id"], {"base_url": "https://server.lazuz.co.il", "phone": FAKE_LOCAL, "name": "Test User"}
         )
         assert result["step_id"] == "sms"
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": "0000"})
@@ -44,7 +43,7 @@ async def test_user_flow_bad_verify(hass):
     with patch("custom_components.lazuz.config_flow.LazuzClient", return_value=client):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"base_url": "https://server.lazuz.co.il", "phone": FAKE_LOCAL}
+            result["flow_id"], {"base_url": "https://server.lazuz.co.il", "phone": FAKE_LOCAL, "name": "Test User"}
         )
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": "0000"})
         assert result["type"] == FlowResultType.FORM

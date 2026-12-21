@@ -1,25 +1,36 @@
 """Async client for the Lazuz service REST API.
 
-Request shapes (paths, verbs, parameter names, bodies) mirror the Lazuz app's
-own HTTP client exactly, so the server treats Home Assistant the same as the
-app. Hosts:
+Request shapes (paths, verbs, parameter names, bodies and headers) mirror the
+Lazuz Android app's own HTTP client, so the server treats Home Assistant the
+same as the app. These shapes were recovered from the app's native Dart code
+(libapp.so, Dart 3.10.4) — the real builders in services/auth.dart and
+services/request/request_service.dart — not guessed. Hosts:
   prod    https://server.lazuz.co.il
   staging https://server-dev.lazuz.co.il
 
-Auth (phone / SMS):
-  POST /users/signup-sms/        user object (+ android:1) -> sends an SMS code
-  POST /users/verification-sms/  {phone, vCode, user}      -> {user:{token, refreshToken}}
-  POST /users/login              {user}                    -> {user:{token, refreshToken}}
-Authenticated requests carry  Authorization: Bearer <accessToken>.
-Refresh: GET /users/token with Authorization: Bearer <refreshToken>; the new
-tokens arrive in the RESPONSE HEADERS 'token' and 'refreshToken'. This mirrors
-the app, which refreshes reactively on a 401 (no background timer).
+Auth (phone / SMS), exactly as the app's Auth class sends it:
+  POST /users/signup-sms/     {name, phone, policyApprove, email, android,
+                               version}                    -> sends an SMS code
+  POST /users/verification-sms {vCode, phone,
+                               user:{name, policyApprove, phone}}
+                              -> {user:{token, refreshToken, ...profile}}
+The missing user.name is what the earlier 500 ("Cannot read property 'split'
+of undefined") was: the server splits user.name into first/last.
 
-Known reconstruction gap (documented for honesty): the precise field set of the
-sign-up/verification `user` object is assembled in the app's native Dart
-(libapp.so), which was not in the analyzed split APK. build_signup_user() below
-produces a well-formed, documented reconstruction; the exact set is confirmed by
-a live SMS test, and verify echoes back whatever the sign-up response returns.
+Every request carries the app's headers: Authorization: Bearer <accessToken>,
+x-platform: android, x-app-version, locale. (See _headers.)
+
+Refresh (app-identical): POST /users/token with Authorization: Bearer
+<refreshToken>; new tokens come in the RESPONSE BODY as result.accessToken /
+result.refreshToken. The app refreshes both proactively (a timer set from the
+JWT exp claim) and reactively on a 401; this client does the reactive 401 path
+and the coordinator schedules proactive refresh from token expiry.
+
+One honest limitation: the app also sends x-firebase-appcheck (a Firebase App
+Check attestation token) which Home Assistant cannot genuinely mint. It is
+omitted. If the server ever hard-enforces App Check this is the one gap that
+native-matching cannot close from HA; the live SMS test confirms whether it is
+enforced (the earlier attempt reached a 500, i.e. the body was processed).
 """
 from __future__ import annotations
 
@@ -30,7 +41,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import RECON_APP_VERSION, RECON_STATIC_USER
+from .const import APP_VERSION, DEFAULT_LOCALE, PLATFORM_ANDROID, POLICY_APPROVE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,32 +119,63 @@ class LazuzClient:
             self.on_tokens_updated(self.tokens)
 
     def _headers(self, auth: bool = True, token: str | None = None) -> dict[str, str]:
-        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        """Headers the app sends on every request.
+
+        The app's interceptor adds: Authorization: Bearer <token>, x-platform,
+        x-app-version, locale, plus x-session-id / x-current-token and
+        x-firebase-appcheck. We send the ones HA can legitimately produce and
+        omit x-firebase-appcheck (a genuine Firebase App Check token cannot be
+        minted outside the real app); x-session-id carries the stable per-install
+        id, matching how the app scopes a session.
+        """
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "x-platform": PLATFORM_ANDROID,
+            "x-app-version": APP_VERSION,
+            "locale": DEFAULT_LOCALE,
+        }
+        if self._device_id:
+            headers["x-session-id"] = self._device_id
         bearer = token if token is not None else (self._access if auth else None)
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
+            headers["x-current-token"] = bearer
         return headers
 
-    # ---- the reconstructed sign-up user object -----------------------
-    def build_signup_user(self, phone_e164: str, name: str | None = None) -> dict[str, Any]:
-        """Build the `user` object sent to sign-up / verification.
+    # ---- auth request bodies (exact, from libapp.so Auth class) ------
+    def build_verification_user(self, phone_e164: str, name: str) -> dict[str, Any]:
+        """The nested `user` object the app sends to /users/verification-sms.
 
-        Mirrors the app as closely as the available code allows. Fields marked
-        (recon) are reconstructed because the native model was not in the APK;
-        each is a sensible, well-formed value, not a dummy. The exact set is
-        confirmed by the live SMS test and refined from libapp.so when available.
+        Recovered verbatim from Auth.otpVerify in libapp.so:
+            user = {"name": <name>, "policyApprove": <bool>, "phone": <phone>}
+        The server splits user.name into first/last, so name MUST be present and
+        non-empty (an empty/absent name is exactly what produced the earlier 500
+        "Cannot read property 'split' of undefined").
         """
-        user: dict[str, Any] = {
-            "phone": phone_e164,            # E.164, as the server validates
-            **RECON_STATIC_USER,            # android:1, platform:"android" (seen in the app)
-            "deviceId": self._device_id,    # (recon) stable per-install id, like the app's
-            "appVersion": RECON_APP_VERSION,  # (recon) plausible client version
+        return {
+            "name": name,
+            "policyApprove": POLICY_APPROVE,
+            "phone": phone_e164,
         }
-        if name:
-            # (recon) some back ends split a display name into first/last; sending
-            # a name avoids a server-side `.split` on an undefined field.
-            user["name"] = name
-        return user
+
+    def build_signup_body(
+        self, phone_e164: str, name: str, email: str = ""
+    ) -> dict[str, Any]:
+        """The body the app sends to /users/signup-sms/ (Auth.register).
+
+        Recovered from libapp.so: {name, phone, policyApprove, email, android,
+        version}. signup-sms only triggers the SMS; the server does not gate the
+        code on these extra fields, but we send the app's exact set for fidelity.
+        """
+        return {
+            "name": name,
+            "phone": phone_e164,
+            "policyApprove": POLICY_APPROVE,
+            "email": email,
+            "android": 1,
+            "version": APP_VERSION,
+        }
 
     # ---- low-level request ------------------------------------------
     async def _request(
@@ -184,57 +226,107 @@ class LazuzClient:
         return await self._request("GET", "/client-app/info/version/", auth=False)
 
     # ---- auth --------------------------------------------------------
-    async def async_request_sms(self, phone_e164: str, user: dict[str, Any] | None = None) -> Any:
-        """POST /users/signup-sms/ — triggers an SMS. Sends the full user object.
+    async def async_request_sms(
+        self, phone_e164: str, name: str, email: str = ""
+    ) -> Any:
+        """POST /users/signup-sms/ — triggers the SMS code (Auth.register body).
 
-        Returns the server's response (logged at debug) so the morning test can
-        confirm whether sign-up returns a user object to echo into verification.
+        Returns the server's response (keys logged at debug, never values).
         """
-        body = dict(user or self.build_signup_user(phone_e164))
-        body.setdefault("phone", phone_e164)
-        body["android"] = 1
+        body = self.build_signup_body(phone_e164, name, email)
         data = await self._request("POST", "/users/signup-sms/", payload=body, auth=False)
         _LOGGER.debug("signup-sms response (keys): %s", _safe_keys(data))
         return data
 
     async def async_verify_sms(
-        self, phone_e164: str, code: str, user: dict[str, Any] | None = None
+        self, phone_e164: str, code: str, name: str
     ) -> dict[str, Any]:
-        """POST /users/verification-sms/ -> stores and returns the new tokens."""
-        body = {"phone": phone_e164, "vCode": code, "user": user or self.build_signup_user(phone_e164)}
-        data = await self._request("POST", "/users/verification-sms/", payload=body, auth=False)
-        self._store_login(data)
-        return data
+        """POST /users/verification-sms -> stores and returns the new tokens.
 
-    async def async_login(self, credentials: dict[str, Any]) -> dict[str, Any]:
-        data = await self._request("POST", "/users/login", payload=credentials, auth=False)
+        Body is exactly the app's Auth.otpVerify:
+            {vCode, phone, user:{name, policyApprove, phone}}
+        """
+        body = {
+            "vCode": code,
+            "phone": phone_e164,
+            "user": self.build_verification_user(phone_e164, name),
+        }
+        data = await self._request("POST", "/users/verification-sms", payload=body, auth=False)
         self._store_login(data)
         return data
 
     def _store_login(self, data: Any) -> None:
+        """Store tokens from a verification response: {user:{token, refreshToken}}."""
         user = (data or {}).get("user") if isinstance(data, dict) else None
         if not user or not user.get("token"):
-            raise LazuzAuthError("login/verification response had no user token")
+            raise LazuzAuthError("verification response had no user token")
         self.set_tokens(user.get("token"), user.get("refreshToken"))
 
     async def async_refresh_token(self) -> str:
-        """GET /users/token with the refresh token; new tokens come in headers."""
+        """POST /users/token to rotate tokens — exactly as the app does.
+
+        From DartRequest.refreshAuthToken in libapp.so: the request carries
+        Authorization: Bearer <refreshToken> (plus the standard app headers) and
+        the new pair comes back in the RESPONSE BODY under `result`:
+            {"result": {"accessToken": "...", "refreshToken": "..."}}
+        """
         if not self._refresh:
             raise LazuzAuthError("no refresh token available")
         url = f"{self._base}/users/token"
-        async with self._session.request(
-            "GET", url, headers=self._headers(token=self._refresh), timeout=REQUEST_TIMEOUT
-        ) as resp:
-            if resp.status == 401:
-                raise LazuzAuthError("refresh token rejected (401) — re-auth required")
-            if resp.status >= 400:
-                raise LazuzApiError(f"refresh -> {resp.status}", resp.status)
-            new_access = resp.headers.get("token")
-            new_refresh = resp.headers.get("refreshToken") or self._refresh
-            if not new_access:
-                raise LazuzAuthError("refresh gave no 'token' header")
-            self.set_tokens(new_access, new_refresh)
-            return new_access
+        try:
+            async with self._session.request(
+                "POST", url, headers=self._headers(token=self._refresh),
+                timeout=REQUEST_TIMEOUT,
+            ) as resp:
+                body = await resp.text()
+                if resp.status == 401:
+                    raise LazuzAuthError("refresh token rejected (401) — re-auth required")
+                if resp.status >= 400:
+                    raise LazuzApiError(f"refresh -> {resp.status}", resp.status, body[:300])
+                try:
+                    data = json.loads(body) if body else {}
+                except ValueError:
+                    data = {}
+                result = data.get("result", data) if isinstance(data, dict) else {}
+                new_access = result.get("accessToken") or result.get("token")
+                new_refresh = result.get("refreshToken") or self._refresh
+                if not new_access:
+                    raise LazuzAuthError("refresh response had no accessToken")
+                self.set_tokens(new_access, new_refresh)
+                return new_access
+        except aiohttp.ClientError as err:
+            raise LazuzApiError(f"refresh transport error: {err}") from err
+
+    # ---- proactive refresh (the app's JWT-exp timer, poll-driven) ----
+    def access_token_exp(self) -> int | None:
+        """Decode the access token's JWT `exp` (unix seconds), or None.
+
+        The app decodes the JWT and schedules renewal before expiry
+        (DartRequest._decodePayload / _setTimerForTokensRenewal). We decode the
+        same claim and refresh ahead of expiry on each poll, which is the
+        server-equivalent behaviour without a standalone timer.
+        """
+        if not self._access:
+            return None
+        try:
+            payload_b64 = self._access.split(".")[1]
+            payload_b64 += "=" * (-len(payload_b64) % 4)
+            import base64
+
+            claims = json.loads(base64.urlsafe_b64decode(payload_b64))
+            exp = claims.get("exp")
+            return int(exp) if exp is not None else None
+        except (ValueError, IndexError, KeyError, TypeError):
+            return None
+
+    async def async_ensure_valid_token(self, skew: int = 120) -> None:
+        """Refresh proactively if the access token expires within `skew` seconds."""
+        import time
+
+        exp = self.access_token_exp()
+        if exp is not None and self._refresh and exp - time.time() <= skew:
+            _LOGGER.debug("access token near expiry; proactively refreshing")
+            await self.async_refresh_token()
 
     # ---- reservations ------------------------------------------------
     async def async_get_reservations(self, start: str, end: str) -> Any:

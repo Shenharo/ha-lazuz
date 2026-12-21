@@ -32,25 +32,38 @@ def test_normalize_phone_il(raw, expected):
     assert normalize_phone_il(raw) == expected
 
 
-def test_headers_bearer():
-    c = LazuzClient(MagicMock(), "https://x", access_token="AT")
+def test_headers_bearer_and_app_headers():
+    c = LazuzClient(MagicMock(), "https://x", access_token="AT", device_id="DEV")
     h = c._headers()
     assert h["Authorization"] == "Bearer AT"
+    assert h["x-current-token"] == "AT"
     assert h["Accept"] == "application/json"
     assert h["Content-Type"] == "application/json"
+    # the app's custom headers, present on every request
+    assert h["x-platform"] == "android"
+    assert h["x-app-version"]  # non-empty version string
+    assert h["locale"]
+    assert h["x-session-id"] == "DEV"
+    # no bearer when unauthenticated
     assert "Authorization" not in LazuzClient(MagicMock(), "https://x")._headers()
 
 
-def test_build_signup_user():
-    c = LazuzClient(MagicMock(), "https://x", device_id="DEV")
-    u = c.build_signup_user(FAKE_E164, name="Test User")
-    assert u["phone"] == FAKE_E164
-    assert u["android"] == 1
-    assert u["platform"] == "android"
-    assert u["deviceId"] == "DEV"
-    assert "appVersion" in u
-    assert u["name"] == "Test User"
-    assert "name" not in c.build_signup_user(FAKE_E164)
+def test_build_verification_user_exact():
+    """Must match Auth.otpVerify: {name, policyApprove, phone} — name required."""
+    c = LazuzClient(MagicMock(), "https://x")
+    u = c.build_verification_user(FAKE_E164, "Test User")
+    assert u == {"name": "Test User", "policyApprove": True, "phone": FAKE_E164}
+
+
+def test_build_signup_body_exact():
+    """Must match Auth.register: {name, phone, policyApprove, email, android, version}."""
+    c = LazuzClient(MagicMock(), "https://x")
+    b = c.build_signup_body(FAKE_E164, "Test User", email="t@example.com")
+    assert set(b) == {"name", "phone", "policyApprove", "email", "android", "version"}
+    assert b["name"] == "Test User"
+    assert b["phone"] == FAKE_E164
+    assert b["policyApprove"] is True
+    assert b["android"] == 1
 
 
 def test_store_login_sets_and_requires_tokens():
@@ -117,11 +130,30 @@ async def test_request_401_refreshes_and_retries(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_refresh_reads_header_tokens():
-    sess = _session_returning(_FakeResp(200, "", {"token": "NEW", "refreshToken": "NR"}))
+async def test_refresh_reads_body_result_tokens():
+    # POST /users/token -> body {result:{accessToken, refreshToken}} (app-exact)
+    sess = _session_returning(
+        _FakeResp(200, '{"result": {"accessToken": "NEW", "refreshToken": "NR"}}')
+    )
     c = LazuzClient(sess, "https://x", refresh_token="R")
     assert await c.async_refresh_token() == "NEW"
     assert c.tokens == {"access_token": "NEW", "refresh_token": "NR"}
+
+
+def test_access_token_exp_decodes_jwt():
+    import base64
+    import json as _json
+    import time
+
+    payload = base64.urlsafe_b64encode(
+        _json.dumps({"exp": int(time.time()) + 999}).encode()
+    ).decode().rstrip("=")
+    jwt = f"h.{payload}.sig"
+    c = LazuzClient(MagicMock(), "https://x", access_token=jwt)
+    exp = c.access_token_exp()
+    assert exp is not None and exp > time.time()
+    # malformed token -> None, never raises
+    assert LazuzClient(MagicMock(), "https://x", access_token="not-a-jwt").access_token_exp() is None
 
 
 @pytest.mark.asyncio

@@ -41,6 +41,14 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "reservations": [], "favorites": [], "court_types": [],
             "can_open_door": None, "active_door": None, "health": None,
         }
+        # Proactive token renewal before expiry (mirrors the app's JWT timer).
+        try:
+            await self.client.async_ensure_valid_token()
+        except LazuzAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except LazuzApiError as err:
+            _LOGGER.debug("proactive refresh skipped: %s", err)
+
         try:
             data["health"] = await self.client.async_health()
         except LazuzApiError as err:

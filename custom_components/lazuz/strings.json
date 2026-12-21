@@ -3,11 +3,11 @@
     "step": {
       "user": {
         "title": "Lazuz sign in",
-        "description": "Choose the server and enter your Lazuz phone number. A one-time SMS code will be sent to it.",
+        "description": "Choose the server and enter your Lazuz phone number and the name on your Lazuz account. A one-time SMS code will be sent to your phone.",
         "data": {
           "base_url": "Server",
           "phone": "Phone number",
-          "name": "Name (optional)"
+          "name": "Name (as on your Lazuz account)"
         }
       },
       "sms": {
@@ -25,6 +25,7 @@
     },
     "error": {
       "sms_request_failed": "Could not request an SMS code. Check the phone number and server.",
+      "name_required": "Enter the name on your Lazuz account.",
       "invalid_code": "The code was rejected.",
       "verify_failed": "Verification failed. Please try again.",
       "unknown": "Unexpected error. See the logs."
