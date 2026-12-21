@@ -297,56 +297,60 @@ def _async_register_services(hass: HomeAssistant) -> None:
             lng = hass.config.longitude if lng is None else lng
 
         if lat is not None and lng is not None and not explicit_club:
-            # The app's single call: club-list returns nearby clubs WITH their
-            # availability, so one request covers the whole search (no per-club loop).
+            # Mirror the app's search exactly: first /club-list/ for nearby clubs
+            # (id, name, distance), then ONE /clubs-by-ids/ batch call that
+            # returns each club's available times AND its rent price together.
+            # The app shows the price from that second call; the club list itself
+            # carries neither slots nor price.
             try:
                 clubs = await client.async_clubs_near(str(lat), str(lng), court_type, date, duration, category)
             except Exception as err:  # noqa: BLE001
                 clubs = None
                 errors.append(f"club search: {err}")
+            club_meta: dict[Any, dict[str, Any]] = {}
             for c in _as_list(clubs):
                 cid = c.get("club_id") or c.get("clubId") or c.get("id") or c.get("_id")
                 name = c.get("name") or c.get("title") or c.get("clubName") or c.get("club_name")
                 dist = c.get("distance") or c.get("distanceKm") or c.get("dist") or c.get("km")
-                price = _club_price(c)
-                slots = _availability_times(c)
-                clubs_found.append({"club_id": cid, "name": name, "distance": dist,
-                                    "price": price, "slot_count": len(slots)})
-                for slot in slots:
-                    if _in_window(slot["time"]):
-                        options.append({"club_id": cid, "club_name": name, "distance": dist,
-                                        "court_type": court_type, "time": slot["time"],
-                                        "court_id": slot["court_id"],
-                                        "duration": duration, "price": slot["price"] if slot["price"] not in (None, "") else price})
-            # club-list lists nearby clubs but not their per-time availability
-            # (like the app's search screen). To answer "what's free at <time>
-            # near me", check only the NEAREST few clubs' availability — bounded
-            # and configurable (default 3), exactly like tapping the closest
-            # clubs in the app, never a loop over every result.
-            if not options and clubs_found:
+                entry = {"club_id": cid, "name": name, "distance": dist, "price": None, "slot_count": 0}
+                clubs_found.append(entry)
+                if cid is not None:
+                    club_meta[cid] = entry
+            # Batch the nearest clubs in a single call (bounded), like the app
+            # loading the clubs in view — never a per-club loop.
+            try:
+                check_nearest = int(call.data.get("check_nearest", 15))
+            except (TypeError, ValueError):
+                check_nearest = 15
+            check_nearest = max(0, min(check_nearest, 40))
+            nearest_ids = [e["club_id"] for e in sorted(
+                (e for e in clubs_found if e.get("club_id") is not None),
+                key=lambda e: e["distance"] if isinstance(e.get("distance"), (int, float)) else 1e12,
+            )[:check_nearest]]
+            if nearest_ids:
                 try:
-                    check_nearest = int(call.data.get("check_nearest", 3))
-                except (TypeError, ValueError):
-                    check_nearest = 3
-                check_nearest = max(0, min(check_nearest, 8))
-                nearest = sorted(
-                    (c for c in clubs_found if c.get("club_id") is not None),
-                    key=lambda c: c["distance"] if isinstance(c.get("distance"), (int, float)) else 1e12,
-                )[:check_nearest]
-                for info in nearest:
-                    cid = info["club_id"]
-                    try:
-                        slots = await client.async_available_slots(cid, date, duration, court_type, from_time=time_from)
-                    except Exception as err:  # noqa: BLE001
-                        errors.append(f"club {cid}: {err}")
-                        continue
-                    for slot in _availability_times(slots):
+                    batch = await client.async_clubs_by_ids(
+                        ",".join(str(i) for i in nearest_ids), date, duration, court_type, category)
+                except Exception as err:  # noqa: BLE001
+                    batch = None
+                    errors.append(f"slots/price batch: {err}")
+                for club in _as_list(batch):
+                    cid = club.get("club_id") or club.get("clubId") or club.get("id") or club.get("_id")
+                    meta = club_meta.get(cid, {})
+                    name = meta.get("name") or club.get("name") or club.get("clubName") or club.get("club_name")
+                    dist = meta.get("distance")
+                    price = _club_price(club)
+                    slots = _availability_times(club)
+                    if cid in club_meta:
+                        club_meta[cid]["price"] = price
+                        club_meta[cid]["slot_count"] = len(slots)
+                    for slot in slots:
                         if _in_window(slot["time"]):
-                            options.append({"club_id": cid, "club_name": info["name"],
-                                            "distance": info["distance"], "court_type": court_type,
-                                            "time": slot["time"], "court_id": slot["court_id"],
+                            options.append({"club_id": cid, "club_name": name, "distance": dist,
+                                            "court_type": court_type, "time": slot["time"],
+                                            "court_id": slot["court_id"],
                                             "duration": duration,
-                                            "price": slot["price"] if slot["price"] not in (None, "") else info.get("price")})
+                                            "price": slot["price"] if slot["price"] not in (None, "") else price})
         else:
             # A specific club, or the user's favorites.
             for cid in ([explicit_club] if explicit_club else favs) or []:
