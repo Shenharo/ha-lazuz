@@ -25,6 +25,7 @@ from .const import (
     CONF_CLUB_ID,
     CONF_CODE,
     CONF_DEVICE_ID,
+    CONF_LABEL,
     CONF_NAME,
     CONF_PHONE,
     CONF_REFRESH_TOKEN,
@@ -116,10 +117,12 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 tokens = self._client.tokens
                 echoed_user = resp.get("user") if isinstance(resp, dict) else None
+                label = (self._name or "").split()[0] if self._name else ""
                 data = {
                     CONF_BASE_URL: self._base_url,
                     CONF_PHONE: self._phone,
                     CONF_NAME: self._name,
+                    CONF_LABEL: label,
                     CONF_DEVICE_ID: self._device_id,
                     CONF_ACCESS_TOKEN: tokens["access_token"],
                     CONF_REFRESH_TOKEN: tokens["refresh_token"],
@@ -131,7 +134,7 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 await self.async_set_unique_id(self._phone)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=f"Lazuz ({self._phone})", data=data)
+                return self.async_create_entry(title=f"Lazuz ({label or self._phone})", data=data)
 
         return self.async_show_form(
             step_id="sms", data_schema=vol.Schema({vol.Required(CONF_CODE): str}), errors=errors
@@ -167,13 +170,18 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class LazuzOptionsFlow(OptionsFlow):
-    """Options: preferred club id (enables door entities)."""
+    """Options: per-account display label, and a preferred club id (door entities)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
-        current = self.config_entry.options.get(CONF_CLUB_ID, "")
+        current_club = self.config_entry.options.get(CONF_CLUB_ID, "")
+        current_label = (self.config_entry.options.get(CONF_LABEL)
+                         or self.config_entry.data.get(CONF_LABEL) or "")
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Optional(CONF_CLUB_ID, default=current): str}),
+            data_schema=vol.Schema({
+                vol.Optional(CONF_LABEL, default=current_label): str,
+                vol.Optional(CONF_CLUB_ID, default=current_club): str,
+            }),
         )

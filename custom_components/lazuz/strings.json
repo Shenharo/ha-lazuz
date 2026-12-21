@@ -39,8 +39,9 @@
     "step": {
       "init": {
         "title": "Lazuz options",
-        "description": "Optional: set your preferred club ID to enable the door button and the 'can open door' sensor.",
+        "description": "Optional. Set a short label (e.g. a first name) to tell this account apart from others, and a preferred club ID to enable the door button and the 'can open door' sensor.",
         "data": {
+          "label": "Account label",
           "club_id": "Preferred club ID"
         }
       }

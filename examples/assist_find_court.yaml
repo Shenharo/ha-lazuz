@@ -1,0 +1,66 @@
+# Expose Lazuz find_court to Home Assistant's voice/LLM assistant (Assist).
+#
+# HA does not expose arbitrary services to the Assist/LLM layer, but it DOES
+# turn a script that is "exposed to Assist" into an LLM tool (its fields become
+# the tool's parameter schema, and the script's response is read back). The same
+# script is also offered over HA's built-in "MCP Server" integration.
+#
+# Create this as a script (Settings -> Automations & Scenes -> Scripts, "Edit in
+# YAML"), then expose it: the script's 3-dot menu -> Settings -> "Expose to
+# Assist" (or Settings -> Voice assistants -> Expose -> add this script).
+#
+# After that, an LLM-backed Assist agent answers e.g.
+#   "find me a tennis court tonight"   /   "any padel free Friday evening?"
+#
+# find_court is account-agnostic (court availability is public and identical for
+# every account), so this needs no account parameter. Location defaults to Home
+# Assistant's own home; date defaults to today.
+lazuz_find_court:
+  alias: Find a Lazuz court
+  icon: mdi:tennis
+  description: >-
+    Search for available sports-court booking slots (tennis, padel, and other
+    booking sports) near home for a given sport, date and time window, using the
+    Lazuz booking service. Returns a structured list of clubs with their
+    available start times and distance. Use for "find me a tennis court
+    tonight", "is there a padel court free Friday evening near home", or "what
+    tennis slots are open tomorrow between 8 and 10".
+  fields:
+    sport:
+      name: Sport
+      description: Sport to look for (English or Hebrew, e.g. tennis, padel, טניס, פאדל).
+      required: true
+      example: tennis
+      selector: {text: }
+    date:
+      name: Date
+      description: Day to search as YYYY-MM-DD. Defaults to today.
+      example: "2026-12-26"
+      selector: {text: }
+    time_from:
+      name: Earliest start time
+      description: Earliest start HH:MM (24h). Omit for the whole day.
+      example: "19:00"
+      selector: {text: }
+    time_to:
+      name: Latest start time
+      description: Latest start HH:MM (24h). Omit for no upper bound.
+      example: "21:00"
+      selector: {text: }
+    duration:
+      name: Duration (minutes)
+      description: Slot length in minutes. Defaults to 60.
+      example: "60"
+      selector: {number: {min: 30, max: 180, step: 30, mode: box}}
+  sequence:
+    - action: lazuz.find_court
+      data:
+        sport: "{{ sport | default('', true) }}"
+        date: "{{ date | default(now().strftime('%Y-%m-%d'), true) }}"
+        time_from: "{{ time_from | default('', true) }}"
+        time_to: "{{ time_to | default('', true) }}"
+        duration: "{{ duration | default(60, true) }}"
+        check_nearest: 5
+      response_variable: result
+    - stop: done
+      response_variable: result

@@ -19,6 +19,9 @@ from .const import (
     CONF_ACCESS_TOKEN,
     CONF_BASE_URL,
     CONF_DEVICE_ID,
+    CONF_LABEL,
+    CONF_NAME,
+    CONF_PHONE,
     CONF_REFRESH_TOKEN,
     DEFAULT_BASE,
     DOMAIN,
@@ -82,11 +85,41 @@ async def async_unload_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bo
     return unloaded
 
 
+def _loaded_entries(hass: HomeAssistant) -> list[LazuzConfigEntry]:
+    return [e for e in hass.config_entries.async_entries(DOMAIN)
+            if getattr(e, "runtime_data", None)]
+
+
+def _resolve_runtime(hass: HomeAssistant, account: str | None = None) -> LazuzRuntimeData:
+    """Pick which account an account-specific action runs as.
+
+    Availability is public, so searching does not use this. Booking, cancelling,
+    paying and door access do: they act on one person's account. ``account`` may
+    be a label, first name, phone (or its last digits), entry title or entry id;
+    with none given, the first loaded account is used (fine while only one
+    exists).
+    """
+    entries = _loaded_entries(hass)
+    if not entries:
+        raise HomeAssistantError("No configured Lazuz account is loaded")
+    if account not in (None, ""):
+        acc = str(account).strip().lower()
+        for e in entries:
+            label = (e.data.get(CONF_LABEL) or e.options.get(CONF_LABEL) or "").strip().lower()
+            name = (e.data.get(CONF_NAME) or "").strip().lower()
+            first = name.split()[0] if name else ""
+            phone = str(e.data.get(CONF_PHONE) or "")
+            title = (e.title or "").lower()
+            if acc in {label, name, first, e.entry_id.lower(), title} and acc:
+                return e.runtime_data
+            if phone and acc and phone.endswith(acc):
+                return e.runtime_data
+        raise HomeAssistantError(f"No Lazuz account matches '{account}'")
+    return entries[0].runtime_data
+
+
 def _first_runtime(hass: HomeAssistant) -> LazuzRuntimeData:
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if getattr(entry, "runtime_data", None):
-            return entry.runtime_data
-    raise HomeAssistantError("No configured Lazuz account is loaded")
+    return _resolve_runtime(hass)
 
 
 def _as_list(payload: Any) -> list[dict[str, Any]]:
@@ -178,6 +211,22 @@ def _availability_times(payload: Any) -> list[dict[str, Any]]:
                 for s in val:
                     _add(s)
     return out
+
+
+def _dedup_options(options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate slots into one row per (club, time, duration).
+
+    The server lists each free time once per real court plus an aggregate row
+    with a null/0 court_id, so a single slot can appear several times. Keep one
+    row, preferring the one that carries a real court_id (needed to book later).
+    """
+    best: dict[tuple, dict[str, Any]] = {}
+    for o in options:
+        key = (o.get("club_id"), o.get("time"), o.get("duration"))
+        cur = best.get(key)
+        if cur is None or (cur.get("court_id") in (None, 0) and o.get("court_id") not in (None, 0)):
+            best[key] = o
+    return list(best.values())
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
@@ -277,6 +326,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
                                         "time": slot["time"], "court_id": slot["court_id"],
                                         "duration": duration, "price": slot["price"]})
 
+        options = _dedup_options(options)
+        options.sort(key=lambda o: (o.get("distance") if isinstance(o.get("distance"), (int, float)) else 1e12,
+                                    o.get("time") or ""))
         return {
             "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
@@ -296,17 +348,21 @@ def _async_register_services(hass: HomeAssistant) -> None:
         return {"slots": slots}
 
     async def _cancel_reservation(call: ServiceCall) -> None:
-        await _first_runtime(hass).client.async_cancel_reservation(call.data["res_id"])
+        rt = _resolve_runtime(hass, call.data.get("account"))
+        await rt.client.async_cancel_reservation(call.data["res_id"])
 
     async def _open_door(call: ServiceCall) -> None:
-        await _first_runtime(hass).client.async_open_door(call.data["club_id"], call.data.get("res_id"))
+        rt = _resolve_runtime(hass, call.data.get("account"))
+        await rt.client.async_open_door(call.data["club_id"], call.data.get("res_id"))
 
     async def _get_charging_url(call: ServiceCall) -> ServiceResponse:
-        url = await _first_runtime(hass).client.async_get_charging_url(call.data.get("club_id", "15"))
+        rt = _resolve_runtime(hass, call.data.get("account"))
+        url = await rt.client.async_get_charging_url(call.data.get("club_id", "15"))
         return {"result": url}
 
     async def _pay_reservation(call: ServiceCall) -> None:
-        await _first_runtime(hass).client.async_pay_reservation(call.data["res_id"], call.data.get("ticket_credit"))
+        rt = _resolve_runtime(hass, call.data.get("account"))
+        await rt.client.async_pay_reservation(call.data["res_id"], call.data.get("ticket_credit"))
 
     reg = hass.services.async_register
     reg(DOMAIN, "find_court", _find_court, schema=vol.Schema({
@@ -325,10 +381,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("duration"): cv.string, vol.Optional("court_type"): cv.string,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "cancel_reservation", _cancel_reservation,
-        schema=vol.Schema({vol.Required("res_id"): cv.string}))
+        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("account"): cv.string}))
     reg(DOMAIN, "open_door", _open_door,
-        schema=vol.Schema({vol.Required("club_id"): cv.string, vol.Optional("res_id"): cv.string}))
+        schema=vol.Schema({vol.Required("club_id"): cv.string, vol.Optional("res_id"): cv.string,
+                           vol.Optional("account"): cv.string}))
     reg(DOMAIN, "get_charging_url", _get_charging_url,
-        schema=vol.Schema({vol.Optional("club_id"): cv.string}), supports_response=SupportsResponse.ONLY)
+        schema=vol.Schema({vol.Optional("club_id"): cv.string, vol.Optional("account"): cv.string}),
+        supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "pay_reservation", _pay_reservation,
-        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("ticket_credit"): cv.string}))
+        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("ticket_credit"): cv.string,
+                           vol.Optional("account"): cv.string}))

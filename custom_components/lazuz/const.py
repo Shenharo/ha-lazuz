@@ -39,6 +39,7 @@ CONF_DEVICE_ID = "device_id"          # stable per-install id (used for x-sessio
 CONF_CLUB_ID = "club_id"              # optional preferred club (enables door entities)
 CONF_USER = "user"                    # the user object echoed back from sign-up
 CONF_NAME = "name"                    # the member's registered display name (required)
+CONF_LABEL = "label"                  # short display label per account (e.g. first name)
 
 # transient config-flow keys
 CONF_CODE = "code"
