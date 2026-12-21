@@ -17,7 +17,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import LazuzClient
 from ._parse import as_list, reservation_start, reservation_title
-from .booking import get_manager
+from .booking import get_manager, prepare_booking
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_BASE_URL,
@@ -515,7 +515,14 @@ def _async_register_services(hass: HomeAssistant) -> None:
             "duration": call.data.get("duration", 60),
             "price": call.data.get("price"),
             "title": call.data.get("title", ""),
+            # user/club choices — passed through when given, else left for the guard
+            "booking_type": call.data.get("booking_type"),
+            "gameType": call.data.get("game_type"),
+            "chargingTypeId": call.data.get("charging_type_id"),
         }
+        # Fill the runtime-sourced values in the app's own pattern (reads only:
+        # user id, concrete court_id, charging default, check-price). Never books.
+        params = await prepare_booking(entry, params)
         notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
         return await get_manager(hass).async_create_request(
             action="book", entry_id=entry.entry_id, params=params, summary=summary,
@@ -587,6 +594,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("duration"): cv.string,
         vol.Optional("price"): cv.string,
         vol.Optional("title"): cv.string,
+        vol.Optional("booking_type"): cv.string,
+        vol.Optional("game_type"): cv.string,
+        vol.Optional("charging_type_id"): cv.string,
         vol.Optional("dry_run"): cv.boolean,
         vol.Optional("notify_target"): cv.string,
     }), supports_response=SupportsResponse.OPTIONAL)

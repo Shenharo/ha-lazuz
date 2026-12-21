@@ -14,7 +14,8 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lazuz import booking
-from custom_components.lazuz.const import ACTION_CONFIRM, ACTION_DISMISS
+from custom_components.lazuz.api import LazuzApiError
+from custom_components.lazuz.const import ACTION_CONFIRM, ACTION_DISMISS, CONF_USER
 
 
 class _FakeHass:
@@ -291,3 +292,82 @@ def test_get_manager_is_singleton_per_hass():
     a = booking.get_manager(hass)
     b = booking.get_manager(hass)
     assert a is b
+
+
+# ---- enrichment helpers (prepare_booking) --------------------------------
+def test_plus_minutes():
+    assert booking._plus_minutes("20:00", 60) == "21:00"
+    assert booking._plus_minutes("20:30", "90") == "22:00"
+    assert booking._plus_minutes("bad", 60) is None
+
+
+def test_pick_court_id_matches_start_time():
+    slots = {"courts": [
+        {"courtId": 1, "availbleTimeSlot": ["18:00:00", "19:00:00"]},
+        {"courtId": 2, "availbleTimeSlot": ["20:00:00", "21:00:00"]},
+    ]}
+    assert booking._pick_court_id(slots, "20:00") == 2
+    assert booking._pick_court_id(slots, "08:00") is None
+
+
+def test_extract_price_prefers_price_then_fullprice_and_nested():
+    assert booking._extract_price({"price": 35, "fullPrice": 40}) == 35
+    assert booking._extract_price({"fullPrice": 40}) == 40
+    assert booking._extract_price({"data": {"price": 50}}) == 50
+    assert booking._extract_price({}) is None
+
+
+def test_charging_default_only_autopicks_a_single_option():
+    one = {"paymentOptions": [{"chargingTypeId": 7, "is_paid_reservation": False}]}
+    assert booking._charging_default(one) == (7, False)
+    many = {"paymentOptions": [{"chargingTypeId": 7}, {"chargingTypeId": 9}]}
+    assert booking._charging_default(many) == (None, None)
+    assert booking._charging_default({}) == (None, None)
+
+
+def _entry_with_client(user_id=99, slots=None, settings=None, price_resp=None):
+    client = SimpleNamespace(
+        async_available_slots=AsyncMock(
+            return_value=slots or {"courts": [{"courtId": 501, "availbleTimeSlot": ["20:00:00", "21:00:00"]}]}),
+        async_booking_settings=AsyncMock(
+            return_value=settings or {"paymentOptions": [{"chargingTypeId": 7, "is_paid_reservation": False}]}),
+        async_check_price=AsyncMock(return_value=price_resp or {"price": 35, "fullPrice": 40}),
+    )
+    return SimpleNamespace(
+        data={CONF_USER: {"user_id": user_id}},
+        runtime_data=SimpleNamespace(client=client),
+    )
+
+
+@pytest.mark.asyncio
+async def test_prepare_booking_fills_runtime_values_and_satisfies_guard():
+    entry = _entry_with_client()
+    params = {"club_id": "136", "court_type": "3", "date": "2026-12-22",
+              "start_time": "20:00", "duration": "60",
+              "booking_type": "regular", "gameType": "single"}
+    p = await booking.prepare_booking(entry, params)
+    assert p["client_id"] == 99 and p["created_by_user"] == 99
+    assert p["court_id"] == 501
+    assert p["start_date"] == "2026-12-22" and p["end_date"] == "2026-12-22"
+    assert p["end_time"] == "21:00"
+    assert p["chargingTypeId"] == 7
+    assert p["price"] == 35
+    # with the user/club choices supplied, the body is now complete
+    assert booking._missing_for_real_booking(p) == []
+
+
+@pytest.mark.asyncio
+async def test_prepare_booking_is_soft_on_api_errors():
+    client = SimpleNamespace(
+        async_available_slots=AsyncMock(side_effect=LazuzApiError("x")),
+        async_booking_settings=AsyncMock(side_effect=LazuzApiError("x")),
+        async_check_price=AsyncMock(side_effect=LazuzApiError("x")),
+    )
+    entry = SimpleNamespace(data={CONF_USER: {"user_id": 5}},
+                            runtime_data=SimpleNamespace(client=client))
+    params = {"club_id": "1", "court_type": "3", "date": "2026-12-22",
+              "start_time": "20:00", "duration": "60"}
+    p = await booking.prepare_booking(entry, params)  # must not raise
+    assert p["client_id"] == 5 and p["end_time"] == "21:00"
+    # unresolved values keep a real booking blocked
+    assert booking._missing_for_real_booking(p)

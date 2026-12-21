@@ -15,6 +15,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -22,9 +23,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 
+from .api import LazuzError
 from .const import (
     ACTION_CONFIRM,
     ACTION_DISMISS,
+    CONF_USER,
     DOMAIN,
     EVENT_MOBILE_APP_NOTIFICATION_ACTION,
     REQUEST_TTL,
@@ -132,6 +135,153 @@ def build_reservation_payload(params: dict[str, Any]) -> dict[str, Any]:
         "chargingDetails": params.get("charging_details"),
         "partners": partners,
     }
+
+
+# ---- enrichment: fill the runtime-sourced values, in the app's own pattern ---
+def _account_user_id(entry: Any) -> Any:
+    """The logged-in account's user id (client_id / created_by_user).
+
+    Read from the user object the verification response echoed back and that we
+    stored at login (AuthUser carries ``user_id``).
+    """
+    user = entry.data.get(CONF_USER) or {}
+    if isinstance(user, dict):
+        for k in ("user_id", "id", "_id", "userId"):
+            if user.get(k) not in (None, ""):
+                return user[k]
+    return None
+
+
+def _plus_minutes(hhmm: Any, minutes: Any) -> str | None:
+    """'20:00' + 60 -> '21:00'. None on bad input."""
+    try:
+        base = datetime.strptime(str(hhmm)[:5], "%H:%M")
+        return (base + timedelta(minutes=int(minutes))).strftime("%H:%M")
+    except (ValueError, TypeError):
+        return None
+
+
+def _pick_court_id(slots: Any, start_time: str) -> Any:
+    """A concrete courtId whose free times include start_time.
+
+    availble-slots: {"courts":[{"courtId":N,"availbleTimeSlot":["18:00:00",...]}]}.
+    A booking needs a real court_id (the availability aggregate carries none).
+    """
+    want = str(start_time)[:5]
+    courts = slots.get("courts") if isinstance(slots, dict) else None
+    if isinstance(courts, list):
+        for court in courts:
+            if not isinstance(court, dict):
+                continue
+            times = court.get("availbleTimeSlot") or court.get("availableTimeSlot") or []
+            if isinstance(times, list) and any(str(t)[:5] == want for t in times):
+                cid = court.get("courtId") or court.get("court_id") or court.get("id")
+                if cid is not None:
+                    return cid
+    return None
+
+
+def _extract_price(priced: Any) -> Any:
+    """Price from a check-price response (price, else fullPrice)."""
+    if isinstance(priced, dict):
+        for k in ("price", "fullPrice", "totalPrice", "finalPrice", "amount"):
+            if priced.get(k) not in (None, ""):
+                return priced[k]
+        for wrap in ("data", "result"):
+            inner = priced.get(wrap)
+            if isinstance(inner, dict):
+                got = _extract_price(inner)
+                if got is not None:
+                    return got
+    return None
+
+
+def _charging_default(settings: Any) -> tuple[Any, Any]:
+    """Best-effort (chargingTypeId, is_paid_reservation) from a club's settings.
+
+    The club's paymentOptions drive the charge type; which one is the user's
+    choice, so this only offers a single/first option as a default. Returns
+    (None, None) when it cannot tell — then a real booking stays blocked until a
+    chargingTypeId is supplied, rather than guessing a payment method.
+    """
+    def options(s: Any) -> list[dict[str, Any]]:
+        if isinstance(s, dict):
+            for k in ("paymentOptions", "chargingOptions", "chargingTypes", "options"):
+                v = s.get(k)
+                if isinstance(v, list):
+                    return [x for x in v if isinstance(x, dict)]
+            for wrap in ("data", "result", "settings"):
+                if isinstance(s.get(wrap), dict):
+                    got = options(s[wrap])
+                    if got:
+                        return got
+        return []
+    opts = options(settings)
+    if len(opts) == 1:  # only auto-pick when there is exactly one option
+        o = opts[0]
+        ct = o.get("chargingTypeId") or o.get("id") or o.get("_id")
+        is_paid = o.get("is_paid_reservation", o.get("isPaid"))
+        return ct, is_paid
+    return None, None
+
+
+async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """Fill the runtime-sourced booking values in the app's own pattern.
+
+    Reads only (no booking): the account's user id, a concrete court_id
+    (availble-slots), a default chargingTypeId (booking settings, only if a single
+    option), and the price (check-price). booking_type / gameType stay as given
+    (user/club choices). Any value it cannot resolve is left absent, and the
+    guard then refuses a real booking rather than guessing. All failures are soft:
+    enrichment never raises, so a dry run still returns the best body it can.
+    """
+    client = entry.runtime_data.client
+    p = dict(params)
+
+    uid = _account_user_id(entry)
+    if uid is not None:
+        p.setdefault("user_id", uid)
+        p.setdefault("client_id", uid)
+        p.setdefault("created_by_user", uid)
+
+    p.setdefault("start_date", p.get("date"))
+    p.setdefault("end_date", p.get("date"))
+    start = p.get("start_time") or p.get("time")
+    if start and p.get("end_time") in (None, ""):
+        end = _plus_minutes(start, p.get("duration", 60))
+        if end:
+            p["end_time"] = end
+
+    if p.get("court_id") in (None, "") and p.get("club_id") and p.get("date") and start:
+        try:
+            slots = await client.async_available_slots(
+                p["club_id"], p["date"], p.get("duration", 60), p.get("court_type"), from_time=start)
+            cid = _pick_court_id(slots, start)
+            if cid is not None:
+                p["court_id"] = cid
+        except LazuzError as err:
+            _LOGGER.debug("court lookup for booking failed: %s", err)
+
+    if p.get("chargingTypeId") in (None, "") and p.get("club_id"):
+        try:
+            ct, is_paid = _charging_default(await client.async_booking_settings(p["club_id"]))
+            if ct is not None:
+                p["chargingTypeId"] = ct
+            if is_paid is not None:
+                p.setdefault("is_paid_reservation", is_paid)
+        except LazuzError as err:
+            _LOGGER.debug("booking-settings lookup failed: %s", err)
+
+    if p.get("price") in (None, "") and p.get("club_id") and start:
+        try:
+            reservation = build_reservation_payload(p)["reservation"]
+            price = _extract_price(await client.async_check_price(reservation))
+            if price is not None:
+                p["price"] = price
+        except LazuzError as err:
+            _LOGGER.debug("check-price lookup failed: %s", err)
+
+    return p
 
 
 class LazuzBookingManager:

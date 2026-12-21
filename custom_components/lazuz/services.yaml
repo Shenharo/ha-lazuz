@@ -166,6 +166,21 @@ request_book:
     duration: {name: Duration (minutes), required: false, selector: {text: }}
     price: {name: Price, required: false, selector: {text: }}
     title: {name: Title, required: false, selector: {text: }}
+    booking_type:
+      name: Booking type
+      description: Usually left blank; a club/match choice the first real booking confirms.
+      required: false
+      selector: {text: }
+    game_type:
+      name: Game type
+      description: Usually left blank; a sport/match choice the first real booking confirms.
+      required: false
+      selector: {text: }
+    charging_type_id:
+      name: Charging type id
+      description: Payment/charging option id; auto-filled from the club when it has only one.
+      required: false
+      selector: {text: }
     dry_run:
       name: Dry run
       description: If true (default), a confirmed request creates NO reservation and
