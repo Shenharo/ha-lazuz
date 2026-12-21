@@ -18,8 +18,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import LazuzApiError, LazuzAuthError, LazuzClient, normalize_phone_il
 from .const import (
-    BASE_PROD,
-    BASE_STAGING,
     CONF_ACCESS_TOKEN,
     CONF_BASE_URL,
     CONF_CLUB_ID,
@@ -35,12 +33,6 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-BASE_CHOICES = {
-    BASE_PROD: "Production (server.lazuz.co.il)",
-    BASE_STAGING: "Staging (server-dev.lazuz.co.il)",
-}
-
 
 class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
     """Two-step SMS login: phone -> request SMS -> code -> verify. Supports reauth."""
@@ -77,7 +69,6 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._base_url = user_input[CONF_BASE_URL]
             self._phone = normalize_phone_il(str(user_input[CONF_PHONE]))
             self._name = str(user_input.get(CONF_NAME, "")).strip()
             if not self._name:
@@ -91,7 +82,6 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
                     return await self.async_step_sms()
 
         schema = vol.Schema({
-            vol.Required(CONF_BASE_URL, default=DEFAULT_BASE): vol.In(BASE_CHOICES),
             vol.Required(CONF_PHONE): str,
             vol.Required(CONF_NAME): str,
         })

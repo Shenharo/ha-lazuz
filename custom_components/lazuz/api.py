@@ -6,7 +6,6 @@ same as the app. These shapes were recovered from the app's native Dart code
 (libapp.so, Dart 3.10.4) — the real builders in services/auth.dart and
 services/request/request_service.dart — not guessed. Hosts:
   prod    https://server.lazuz.co.il
-  staging https://server-dev.lazuz.co.il
 
 Auth (phone / SMS), exactly as the app's Auth class sends it:
   POST /users/signup-sms/     {name, phone, policyApprove, email, android,

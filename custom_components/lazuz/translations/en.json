@@ -5,7 +5,6 @@
         "title": "Lazuz sign in",
         "description": "Choose the server and enter your Lazuz phone number and the name on your Lazuz account. A one-time SMS code will be sent to your phone.",
         "data": {
-          "base_url": "Server",
           "phone": "Phone number",
           "name": "Name (as on your Lazuz account)"
         }

@@ -27,7 +27,6 @@ DOMAIN = "lazuz"
 
 # --- API hosts (from the app's environment configuration) -------------------
 BASE_PROD = "https://server.lazuz.co.il"
-BASE_STAGING = "https://server-dev.lazuz.co.il"
 DEFAULT_BASE = BASE_PROD
 
 # --- config entry keys ------------------------------------------------------
