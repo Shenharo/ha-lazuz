@@ -30,7 +30,10 @@ class LazuzConnectivity(LazuzEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        return self.coordinator.data.get("health") is not None
+        # Connected when the authenticated poll last succeeded (reservations etc.
+        # loaded), which is the meaningful signal; the server exposes no single
+        # health endpoint we rely on.
+        return self.coordinator.last_update_success
 
 
 class LazuzCanOpenDoor(LazuzEntity, BinarySensorEntity):
