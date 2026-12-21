@@ -29,6 +29,8 @@ def test_reservation_cancel_until():
 def test_cancelation_hours():
     assert cancelation_hours({"cancelation_time": 24}) == 24
     assert cancelation_hours({"settings": {"cancelation_time": 12}}) == 12
+    # club-settings endpoint wraps the object under "results"
+    assert cancelation_hours({"results": {"club_id": 1, "cancelation_time": 6}}) == 6
     assert cancelation_hours({"cancelationTime": 6}) == 6
     assert cancelation_hours({}) is None
     assert cancelation_hours({"cancelation_time": ""}) is None

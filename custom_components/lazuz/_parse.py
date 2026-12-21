@@ -91,7 +91,7 @@ def cancelation_hours(obj: Any) -> Any:
             for k in _CANCEL_HOURS_KEYS:
                 if s.get(k) not in (None, ""):
                     return s.get(k)
-            for wrap in ("data", "result", "settings"):
+            for wrap in ("data", "result", "results", "settings"):
                 if isinstance(s.get(wrap), dict):
                     got = _find(s[wrap])
                     if got is not None:
