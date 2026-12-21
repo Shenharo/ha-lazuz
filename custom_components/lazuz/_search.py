@@ -160,6 +160,27 @@ def _in_window(t: Any, time_from: Any, time_to: Any) -> bool:
     return True
 
 
+async def resolve_city(client: LazuzClient, term: str) -> tuple[Any, Any, str] | None:
+    """Resolve a typed place name to (lat, lng, city_name), or None if not found.
+
+    Uses the app's own /geolocation/cities picker: one call, first usable match.
+    The caller then runs the normal club search at those coordinates, so searching
+    another city is the same request pattern as searching near home.
+    """
+    data = await client.async_geolocation_cities(term)
+    for city in _as_list(data):
+        lat = city.get("latitude")
+        lng = city.get("longitude")
+        if lat is None:
+            lat = city.get("lat")
+        if lng is None:
+            lng = city.get("lng")
+        if lat is not None and lng is not None:
+            name = city.get("cityName") or city.get("name") or term
+            return lat, lng, str(name)
+    return None
+
+
 async def search_nearby(
     client: LazuzClient,
     *,

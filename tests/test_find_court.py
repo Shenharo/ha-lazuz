@@ -5,13 +5,26 @@ find_court relies on, with fabricated payloads shaped like the real endpoints.
 """
 from __future__ import annotations
 
+import pytest
+
 from custom_components.lazuz._search import (
     _as_list,
     _availability_times,
     _club_price,
     _dedup_options,
     _slot_field,
+    resolve_city,
 )
+
+
+class _FakeClient:
+    def __init__(self, payload):
+        self._payload = payload
+        self.terms: list[str] = []
+
+    async def async_geolocation_cities(self, term):
+        self.terms.append(term)
+        return self._payload
 
 
 def test_as_list_handles_list_and_wrapped():
@@ -70,3 +83,29 @@ def test_dedup_options_prefers_real_court_id():
     assert len(out) == 2
     assert by_time["20:00"]["court_id"] == 7
     assert "21:00" in by_time
+
+
+@pytest.mark.asyncio
+async def test_resolve_city_returns_first_usable_match():
+    client = _FakeClient({"data": [
+        {"cityName": "גן יבנה", "latitude": 31.78, "longitude": 34.70, "placeId": "x"},
+        {"cityName": "other", "latitude": 32.0, "longitude": 34.8},
+    ]})
+    out = await resolve_city(client, "גן יבנה")
+    assert out == (31.78, 34.70, "גן יבנה")
+    assert client.terms == ["גן יבנה"]  # one call, the app's own pattern
+
+
+@pytest.mark.asyncio
+async def test_resolve_city_skips_entries_without_coords():
+    client = _FakeClient([
+        {"cityName": "no coords"},
+        {"cityName": "has coords", "latitude": 1.5, "longitude": 2.5},
+    ])
+    assert await resolve_city(client, "q") == (1.5, 2.5, "has coords")
+
+
+@pytest.mark.asyncio
+async def test_resolve_city_returns_none_when_empty():
+    assert await resolve_city(_FakeClient({"data": []}), "nowhere") is None
+    assert await resolve_city(_FakeClient(None), "nowhere") is None

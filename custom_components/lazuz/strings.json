@@ -103,6 +103,10 @@
         "club_id": {
           "name": "Club",
           "description": "Limit to one club; omit to use your favorites."
+        },
+        "city": {
+          "name": "City or place",
+          "description": "Search near a named place instead of home (e.g. Gan Yavne, Holon, Tel Aviv). Resolved via Lazuz's own location picker, like choosing a city in the app. Overrides favorites and the home default."
         }
       }
     },
@@ -194,36 +198,90 @@
       "name": "Request a booking",
       "description": "Send a phone confirmation; books only if the owner taps Confirm. Dry run by default.",
       "fields": {
-        "account": {"name": "Account", "description": "Which account to book as."},
-        "sport": {"name": "Sport", "description": "For the message."},
-        "club_id": {"name": "Club ID", "description": "Club id."},
-        "club_name": {"name": "Club name", "description": "For the message."},
-        "court_id": {"name": "Court ID", "description": "Court id."},
-        "court_type": {"name": "Court type", "description": "Court-type id."},
-        "date": {"name": "Date", "description": "YYYY-MM-DD."},
-        "time": {"name": "Start time", "description": "HH:MM."},
-        "duration": {"name": "Duration", "description": "Minutes (default 60)."},
-        "price": {"name": "Price", "description": "Price."},
-        "title": {"name": "Title", "description": "Reservation title."},
-        "dry_run": {"name": "Dry run", "description": "If true (default), create nothing."},
-        "notify_target": {"name": "Notify service", "description": "notify.* service to confirm on."}
+        "account": {
+          "name": "Account",
+          "description": "Which account to book as."
+        },
+        "sport": {
+          "name": "Sport",
+          "description": "For the message."
+        },
+        "club_id": {
+          "name": "Club ID",
+          "description": "Club id."
+        },
+        "club_name": {
+          "name": "Club name",
+          "description": "For the message."
+        },
+        "court_id": {
+          "name": "Court ID",
+          "description": "Court id."
+        },
+        "court_type": {
+          "name": "Court type",
+          "description": "Court-type id."
+        },
+        "date": {
+          "name": "Date",
+          "description": "YYYY-MM-DD."
+        },
+        "time": {
+          "name": "Start time",
+          "description": "HH:MM."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes (default 60)."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Reservation title."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "If true (default), create nothing."
+        },
+        "notify_target": {
+          "name": "Notify service",
+          "description": "notify.* service to confirm on."
+        }
       }
     },
     "request_cancel": {
       "name": "Request a cancellation",
       "description": "Send a phone confirmation; cancels only if the owner taps Confirm.",
       "fields": {
-        "account": {"name": "Account", "description": "Which account."},
-        "res_id": {"name": "Reservation ID", "description": "Reservation id."},
-        "dry_run": {"name": "Dry run", "description": "If true, cancel nothing (test only)."},
-        "notify_target": {"name": "Notify service", "description": "notify.* service to confirm on."}
+        "account": {
+          "name": "Account",
+          "description": "Which account."
+        },
+        "res_id": {
+          "name": "Reservation ID",
+          "description": "Reservation id."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "If true, cancel nothing (test only)."
+        },
+        "notify_target": {
+          "name": "Notify service",
+          "description": "notify.* service to confirm on."
+        }
       }
     },
     "confirm_request": {
       "name": "Confirm a pending request",
       "description": "Execute a pending booking/cancellation by id (dashboard Confirm button).",
       "fields": {
-        "request_id": {"name": "Request ID", "description": "The pending request id."}
+        "request_id": {
+          "name": "Request ID",
+          "description": "The pending request id."
+        }
       }
     }
   }

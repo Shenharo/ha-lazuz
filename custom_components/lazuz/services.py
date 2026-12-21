@@ -20,6 +20,7 @@ from ._search import (
     _dedup_options,
     _favorite_club_ids,
     _resolve_court_type,
+    resolve_city,
     search_known_clubs,
     search_nearby,
 )
@@ -57,14 +58,35 @@ def async_register_services(hass: HomeAssistant) -> None:
         lat = call.data.get("lat")
         lng = call.data.get("lng")
         explicit_club = call.data.get("club_id")
+        city = call.data.get("city")
         favs = [] if explicit_club else _favorite_club_ids(coordinator)
+        pre_errors: list[str] = []
+        resolved_city: str | None = None
+
+        # A named place (like the app's own location picker) resolves to coords
+        # via /geolocation/cities, overriding favorites and the home default. If
+        # it can't be found, say so plainly rather than quietly searching home.
+        city_failed = False
+        if city and not explicit_club and (lat is None or lng is None):
+            resolved = await resolve_city(client, city)
+            if resolved:
+                lat, lng, resolved_city = resolved
+                favs = []
+            else:
+                city_failed = True
+                pre_errors.append(f"לא מצאתי מיקום בשם '{city}'")
+
         # "find me a court near me": default to HA's own home location.
-        if not explicit_club and not favs and (lat is None or lng is None):
+        if not explicit_club and not favs and not city and (lat is None or lng is None):
             lat = hass.config.latitude if lat is None else lat
             lng = hass.config.longitude if lng is None else lng
 
         clubs_found: list[dict[str, Any]] = []
-        if lat is not None and lng is not None and not explicit_club:
+        options: list[dict[str, Any]] = []
+        errors: list[str] = []
+        if city_failed:
+            pass  # a named place was given but not found; report it, search nothing
+        elif lat is not None and lng is not None and not explicit_club:
             clubs_found, options, errors = await search_nearby(
                 client, lat=lat, lng=lng, court_type=court_type, category=category,
                 date=date, duration=duration, time_from=time_from, time_to=time_to,
@@ -74,6 +96,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             options, errors = await search_known_clubs(
                 client, club_ids, court_type=court_type, date=date, duration=duration,
                 time_from=time_from, time_to=time_to)
+        errors = pre_errors + errors
 
         options = _dedup_options(options)
         options.sort(key=lambda o: (o.get("distance") if isinstance(o.get("distance"), (int, float)) else 1e12,
@@ -81,7 +104,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         return cast("ServiceResponse", {
             "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
-                      "lat": lat, "lng": lng},
+                      "city": city, "resolved_city": resolved_city, "lat": lat, "lng": lng},
             "count": len(options),
             "clubs_found": clubs_found,
             "options": options,
@@ -195,6 +218,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("time_to"): cv.string,
         vol.Optional("duration"): cv.string,
         vol.Optional("club_id"): cv.string,
+        vol.Optional("city"): cv.string,
         vol.Optional("lat"): vol.Coerce(float),
         vol.Optional("lng"): vol.Coerce(float),
         vol.Optional("check_nearest"): vol.Coerce(int),

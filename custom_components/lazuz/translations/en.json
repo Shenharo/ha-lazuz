@@ -103,6 +103,10 @@
         "club_id": {
           "name": "Club",
           "description": "Limit to one club; omit to use your favorites."
+        },
+        "city": {
+          "name": "City or place",
+          "description": "Search near a named place instead of home (e.g. Gan Yavne, Holon, Tel Aviv). Resolved via Lazuz's own location picker, like choosing a city in the app. Overrides favorites and the home default."
         }
       }
     },
