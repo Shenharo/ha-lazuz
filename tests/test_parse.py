@@ -1,7 +1,12 @@
 """Pure-logic tests for defensive payload parsing."""
 from datetime import datetime
 
-from custom_components.lazuz._parse import as_list, parse_dt, reservation_start
+from custom_components.lazuz._parse import (
+    as_list,
+    parse_dt,
+    reservation_cancel_until,
+    reservation_start,
+)
 
 
 def test_as_list_variants():
@@ -10,6 +15,13 @@ def test_as_list_variants():
     assert as_list({"data": [{"a": 1}]}) == [{"a": 1}]
     assert as_list({"nope": 1}) == []
     assert as_list(42) == []
+
+
+def test_reservation_cancel_until():
+    assert reservation_cancel_until({"cancel_until": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30)
+    assert reservation_cancel_until({"cancelUntil": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30)
+    assert reservation_cancel_until({}) is None
+    assert reservation_cancel_until({"cancel_until": ""}) is None
 
 
 def test_parse_dt():

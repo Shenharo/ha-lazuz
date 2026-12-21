@@ -8,11 +8,13 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from ._resolve import (
     _collect_reservations,
     _first_runtime,
     _loaded_entries,
+    _reservation_deadline,
     _resolve_entry,
     _resolve_runtime,
 )
@@ -187,6 +189,16 @@ def async_register_services(hass: HomeAssistant) -> None:
         entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
         label = account_label(entry) or entry.title
         summary = f"לבטל הזמנה? (חשבון: {label})"
+        # Show the cancel-by deadline, read from the reservation itself (the app's
+        # own cancel_until field) — a warning if the window has already passed.
+        res_id = str(call.data["res_id"])
+        deadline = _reservation_deadline(entry, res_id)
+        if deadline is not None:
+            local = dt_util.as_local(deadline)
+            if dt_util.utcnow() < deadline:
+                summary += f"\nניתן לבטל עד {local:%d/%m %H:%M}"
+            else:
+                summary += f"\n⚠️ חלון הביטול עבר ({local:%d/%m %H:%M})"
         notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
         return await get_manager(hass).async_create_request(
             action="cancel", entry_id=entry.entry_id,

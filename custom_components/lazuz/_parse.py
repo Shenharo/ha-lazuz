@@ -8,6 +8,12 @@ _LIST_KEYS = ("reservations", "data", "items", "result", "results")
 _START_KEYS = ("start", "startTime", "start_time", "from", "date", "reservationDate", "dateTime")
 _END_KEYS = ("end", "endTime", "end_time", "to", "finish")
 _TITLE_KEYS = ("clubName", "club_name", "title", "name", "courtName", "court_type")
+# The server stamps each reservation with an absolute "cancel until" moment
+# (ReservationModel.cancel_until in the app): you may cancel while now is before
+# it. The app reads this field directly and compares it to now, so we do too —
+# no extra call. The club's own cancelation_time (hours before start) is what the
+# server uses to compute this per reservation.
+_CANCEL_KEYS = ("cancel_until", "cancelUntil", "cancelUntilDate", "cancelation_until")
 
 
 def pick_list(payload: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -62,3 +68,8 @@ def reservation_end(r: dict[str, Any]) -> datetime | None:
 
 def reservation_title(r: dict[str, Any]) -> str:
     return str(_first(r, _TITLE_KEYS) or "Reservation")
+
+
+def reservation_cancel_until(r: dict[str, Any]) -> datetime | None:
+    """The moment until which this reservation may be cancelled, or None if absent."""
+    return parse_dt(_first(r, _CANCEL_KEYS))

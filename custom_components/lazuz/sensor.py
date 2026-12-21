@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LazuzConfigEntry
-from ._parse import as_list, reservation_start, reservation_title
+from ._parse import (
+    as_list,
+    reservation_cancel_until,
+    reservation_start,
+    reservation_title,
+)
 from .coordinator import LazuzCoordinator
 from .entity import LazuzEntity
 
@@ -78,4 +83,15 @@ class LazuzNextReservationSensor(LazuzEntity, SensorEntity):
         items = _upcoming(self.coordinator)
         if not items:
             return {}
-        return {"title": reservation_title(items[0]), "raw": items[0]}
+        cancel_until = reservation_cancel_until(items[0])
+        if cancel_until is not None and cancel_until.tzinfo is None:
+            cancel_until = cancel_until.replace(tzinfo=timezone.utc)
+        cancellable = (
+            None if cancel_until is None else datetime.now(timezone.utc) < cancel_until
+        )
+        return {
+            "title": reservation_title(items[0]),
+            "cancel_until": cancel_until.isoformat() if cancel_until else None,
+            "cancellable": cancellable,
+            "raw": items[0],
+        }

@@ -140,3 +140,32 @@ def test_collect_reservations_filters_past_by_default():
     # include_past surfaces both
     rows_all = _collect_reservations([a], now, include_past=True)
     assert len(rows_all) == 2
+
+
+def test_collect_reservations_carries_cancel_deadline():
+    now = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    start = _iso(now + timedelta(days=1))
+    open_until = _iso(now + timedelta(hours=2))   # still cancellable
+    passed = _iso(now - timedelta(hours=1))        # window passed
+    a = _entry("E1", label="alpha", reservations=[
+        {"id": 1, "start": start, "clubName": "Open", "cancel_until": open_until},
+        {"id": 2, "start": start, "clubName": "Closed", "cancel_until": passed},
+        {"id": 3, "start": start, "clubName": "Unknown"},  # no cancel_until
+    ])
+    rows = {r["title"]: r for r in _collect_reservations([a], now)}
+    assert rows["Open"]["cancellable"] is True
+    assert rows["Open"]["cancel_until"] is not None
+    assert rows["Closed"]["cancellable"] is False
+    assert rows["Unknown"]["cancellable"] is None
+    assert rows["Unknown"]["cancel_until"] is None
+
+
+def test_reservation_deadline_lookup_by_id():
+    from custom_components.lazuz._resolve import _reservation_deadline
+    when = datetime(2027, 1, 2, 18, 30, tzinfo=timezone.utc)
+    a = _entry("E1", label="alpha", reservations=[
+        {"id": 42, "cancel_until": _iso(when)},
+        {"id": 7, "cancel_until": _iso(when + timedelta(hours=1))},
+    ])
+    assert _reservation_deadline(a, "42") == when          # string id matches int id
+    assert _reservation_deadline(a, "999") is None          # unknown reservation

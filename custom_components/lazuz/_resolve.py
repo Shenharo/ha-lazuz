@@ -11,7 +11,12 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from ._parse import as_list, reservation_start, reservation_title
+from ._parse import (
+    as_list,
+    reservation_cancel_until,
+    reservation_start,
+    reservation_title,
+)
 from .const import CONF_LABEL, CONF_NAME, CONF_PHONE, DOMAIN
 from .entity import account_label
 from .models import LazuzConfigEntry, LazuzRuntimeData
@@ -89,6 +94,25 @@ def _first_runtime(hass: HomeAssistant) -> LazuzRuntimeData:
     return _resolve_runtime(hass)
 
 
+def _find_reservation(entry: LazuzConfigEntry, res_id: str) -> dict[str, Any] | None:
+    for r in as_list(entry.runtime_data.coordinator.data.get("reservations")):
+        rid = r.get("id") or r.get("reservation_id") or r.get("reservationId") or r.get("_id")
+        if rid is not None and str(rid) == str(res_id):
+            return r
+    return None
+
+
+def _reservation_deadline(entry: LazuzConfigEntry, res_id: str) -> datetime | None:
+    """The cancel-by deadline (tz-aware) for one reservation of this account."""
+    r = _find_reservation(entry, res_id)
+    if r is None:
+        return None
+    deadline = reservation_cancel_until(r)
+    if deadline is not None and deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    return deadline
+
+
 def _collect_reservations(
     entries: list[LazuzConfigEntry], now: datetime, include_past: bool = False
 ) -> list[dict[str, Any]]:
@@ -107,11 +131,19 @@ def _collect_reservations(
                 start = start.replace(tzinfo=timezone.utc)
             if not include_past and (start is None or start < now):
                 continue
+            cancel_until = reservation_cancel_until(r)
+            if cancel_until is not None and cancel_until.tzinfo is None:
+                cancel_until = cancel_until.replace(tzinfo=timezone.utc)
+            # The app lets you cancel while now is before cancel_until; unknown
+            # deadline -> cancellable is None (don't claim either way).
+            cancellable = None if cancel_until is None else now < cancel_until
             rows.append({
                 "account": label,
                 "account_entry_id": e.entry_id,
                 "title": reservation_title(r),
                 "start": start.isoformat() if start else None,
+                "cancel_until": cancel_until.isoformat() if cancel_until else None,
+                "cancellable": cancellable,
                 "raw": r,
             })
     rows.sort(key=lambda x: x["start"] or "")
