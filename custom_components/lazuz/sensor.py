@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LazuzConfigEntry
 from ._parse import as_list, reservation_start, reservation_title
+from .coordinator import LazuzCoordinator
 from .entity import LazuzEntity
 
 
@@ -20,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry, add: A
     add([LazuzUpcomingCountSensor(coord), LazuzNextReservationSensor(coord)])
 
 
-def _upcoming(coord) -> list[dict[str, Any]]:
+def _upcoming(coord: LazuzCoordinator) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     items = as_list(coord.data.get("reservations"))
     future = []

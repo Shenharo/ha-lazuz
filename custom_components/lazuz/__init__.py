@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 import voluptuous as vol
 
@@ -327,7 +327,7 @@ def _dedup_options(options: list[dict[str, Any]]) -> list[dict[str, Any]]:
     with a null/0 court_id, so a single slot can appear several times. Keep one
     row, preferring the one that carries a real court_id (needed to book later).
     """
-    best: dict[tuple, dict[str, Any]] = {}
+    best: dict[tuple[Any, ...], dict[str, Any]] = {}
     for o in options:
         key = (o.get("club_id"), o.get("time"), o.get("duration"))
         cur = best.get(key)
@@ -443,7 +443,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         options = _dedup_options(options)
         options.sort(key=lambda o: (o.get("distance") if isinstance(o.get("distance"), (int, float)) else 1e12,
                                     o.get("time") or ""))
-        return {
+        return cast("ServiceResponse", {
             "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
                       "lat": lat, "lng": lng},
@@ -451,7 +451,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             "clubs_found": clubs_found,
             "options": options,
             "errors": errors,
-        }
+        })
 
     async def _query_availability(call: ServiceCall) -> ServiceResponse:
         rt = _first_runtime(hass)
@@ -490,7 +490,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         wanted = call.data.get("account")
         entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
         rows = _collect_reservations(entries, datetime.now(timezone.utc), include_past)
-        return {"count": len(rows), "reservations": rows}
+        return cast("ServiceResponse", {"count": len(rows), "reservations": rows})
 
     async def _request_book(call: ServiceCall) -> ServiceResponse:
         """Create a booking REQUEST — pushes a confirm notification, books nothing.

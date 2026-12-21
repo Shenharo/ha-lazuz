@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LazuzConfigEntry
 from ._parse import as_list, reservation_end, reservation_start, reservation_title
+from .coordinator import LazuzCoordinator
 from .entity import LazuzEntity
 
 
@@ -19,7 +20,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry, add: A
     add([LazuzCalendar(entry.runtime_data.coordinator)])
 
 
-def _events(coord, lo: datetime | None = None, hi: datetime | None = None) -> list[CalendarEvent]:
+def _events(coord: LazuzCoordinator, lo: datetime | None = None, hi: datetime | None = None) -> list[CalendarEvent]:
     out: list[CalendarEvent] = []
     for r in as_list(coord.data.get("reservations")):
         start = reservation_start(r)

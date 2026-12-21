@@ -451,7 +451,7 @@ class LazuzBookingManager:
 def get_manager(hass: HomeAssistant) -> LazuzBookingManager:
     """Return the shared booking manager, creating it on first use."""
     store = hass.data.setdefault(DOMAIN, {})
-    mgr = store.get("booking")
+    mgr: LazuzBookingManager | None = store.get("booking")
     if mgr is None:
         mgr = LazuzBookingManager(hass)
         store["booking"] = mgr

@@ -16,7 +16,7 @@ from .entity import LazuzEntity
 
 async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry, add: AddEntitiesCallback) -> None:
     coord = entry.runtime_data.coordinator
-    entities = [LazuzConnectivity(coord)]
+    entities: list[BinarySensorEntity] = [LazuzConnectivity(coord)]
     if coord.club_id:
         entities.append(LazuzCanOpenDoor(coord))
     add(entities)

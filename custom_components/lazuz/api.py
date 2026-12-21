@@ -36,7 +36,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import aiohttp
 
@@ -100,7 +101,7 @@ class LazuzClient:
         self._refresh = refresh_token
         self._device_id = device_id
         # Called with {"access_token":.., "refresh_token":..} whenever tokens rotate.
-        self.on_tokens_updated = None
+        self.on_tokens_updated: Callable[[dict[str, Any]], None] | None = None
 
     # ---- token state -------------------------------------------------
     @property
@@ -252,7 +253,7 @@ class LazuzClient:
         }
         data = await self._request("POST", "/users/verification-sms", payload=body, auth=False)
         self._store_login(data)
-        return data
+        return cast("dict[str, Any]", data)
 
     def _store_login(self, data: Any) -> None:
         """Store tokens from a verification response: {user:{token, refreshToken}}."""
@@ -292,7 +293,7 @@ class LazuzClient:
                 if not new_access:
                     raise LazuzAuthError("refresh response had no accessToken")
                 self.set_tokens(new_access, new_refresh)
-                return new_access
+                return cast("str", new_access)
         except aiohttp.ClientError as err:
             raise LazuzApiError(f"refresh transport error: {err}") from err
 

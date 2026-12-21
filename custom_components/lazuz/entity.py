@@ -1,11 +1,16 @@
 """Base entity for Lazuz."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_LABEL, CONF_NAME, DOMAIN
 from .coordinator import LazuzCoordinator
+
+if TYPE_CHECKING:
+    from . import LazuzConfigEntry
 
 
 class LazuzEntity(CoordinatorEntity[LazuzCoordinator]):
@@ -23,7 +28,7 @@ class LazuzEntity(CoordinatorEntity[LazuzCoordinator]):
         )
 
 
-def account_label(entry) -> str:
+def account_label(entry: LazuzConfigEntry) -> str:
     """Short per-account label: an explicit label, else the registered first name."""
     label = (entry.data.get(CONF_LABEL) or entry.options.get(CONF_LABEL) or "").strip()
     if label:
@@ -32,7 +37,7 @@ def account_label(entry) -> str:
     return name.split()[0] if name else ""
 
 
-def account_device_name(entry) -> str:
+def account_device_name(entry: LazuzConfigEntry) -> str:
     """Device name per account, e.g. 'Lazuz (<first name>)'. Plain 'Lazuz' with no label.
 
     Changing this never renames entities that already exist (Home Assistant keeps
