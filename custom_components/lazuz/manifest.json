@@ -6,7 +6,6 @@
   "issue_tracker": "https://github.com/Shenharo/ha-lazuz/issues",
   "codeowners": ["@Shenharo"],
   "config_flow": true,
-  "dependencies": ["http"],
   "iot_class": "cloud_polling",
   "integration_type": "service",
   "requirements": []

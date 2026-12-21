@@ -20,10 +20,10 @@ from datetime import timedelta
 
 DOMAIN = "lazuz"
 
-# The component ships its own logo and serves it from a static HTTP path (see
-# __init__.py). Entities use this as their entity_picture so the Lazuz mark
-# shows in the UI without a PR to the home-assistant/brands repository.
-LOGO_URL = "/lazuz/logo.png"
+# The integration's own icon is shipped as custom_components/lazuz/brand/
+# (icon.png 256x256, icon@2x.png 512x512). Home Assistant 2026.3+ loads an
+# integration's icon from that local brand/ folder, so no home-assistant/brands
+# PR and no code are needed for the icon to appear.
 
 # --- API hosts (from the app's environment configuration) -------------------
 BASE_PROD = "https://server.lazuz.co.il"
