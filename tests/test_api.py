@@ -173,7 +173,7 @@ async def test_create_reservation_posts_to_new_endpoint():
     args = sess.request.call_args[0]
     kwargs = sess.request.call_args.kwargs
     assert args[0] == "POST"
-    assert args[1].endswith("/users/reservations/new")
+    assert args[1].endswith("/users/reservations/new/")
     assert kwargs["json"] == payload
     assert kwargs["headers"]["Authorization"] == "Bearer AT"
 

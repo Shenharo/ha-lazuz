@@ -48,17 +48,50 @@ class PendingAction:
     expires: float       # unix seconds
 
 
-def build_reservation_payload(params: dict[str, Any]) -> dict[str, Any]:
-    """Assemble the body for POST /users/reservations/new.
+# Values a real (non-dry-run) booking body must carry to be valid. The structure
+# is verified against the app, but these come from runtime sources the app reads
+# (the account's user id, the club's charging/booking settings, the sport/match
+# selection, check-price) — never guessed, because a wrong-but-accepted value
+# would create a real, charged reservation. Until they are supplied, real
+# booking is refused and only a dry run (no POST) is allowed.
+REQUIRED_FOR_REAL_BOOKING: tuple[str, ...] = (
+    "club_id", "court_id", "court_type", "start_date", "start_time",
+    "end_date", "end_time", "duration", "client_id", "created_by_user",
+    "chargingTypeId", "booking_type", "gameType", "price",
+)
 
-    WARNING — NOT YET VERIFIED against the app's native builder in this build.
-    The field *names* come from the app's CreateReservationPayload
-    (new_order_screen/model/create_res_payload.dart), but the exact values and
-    defaults the native code fills are not all reproduced here yet. Because
-    booking is money-moving, the book path defaults to a dry run (no POST) until
-    this payload is verified field-by-field against the decompiled builder with a
-    single, deliberate real reservation. Cancellation does NOT use this — it is
-    the simple, already-verified PATCH /users/reservations/cancel.
+
+def _missing_for_real_booking(params: dict[str, Any]) -> list[str]:
+    """Required keys absent/empty in the BUILT body (empty list = ready to send).
+
+    Checks the assembled reservation object, so the same fallbacks the builder
+    applies (date→start/end_date, time→start_time, user_id→client/created_by)
+    are honoured here too.
+    """
+    reservation = build_reservation_payload(params)["reservation"]
+    return [k for k in REQUIRED_FOR_REAL_BOOKING if reservation.get(k) in (None, "")]
+
+
+def build_reservation_payload(params: dict[str, Any]) -> dict[str, Any]:
+    """Assemble the body for POST /users/reservations/new/.
+
+    Structure VERIFIED field-by-field against the app's own decompiled builder
+    (create_res_payload.dart, build 40303, libapp.so sha256 d4d2b886…1e6f1e1c):
+
+        {"reservation": {<ReservationData, keys in app order>},
+         "ticketCredit": ..., "chargingDetails": ..., "partners": [...]}
+
+    ReservationData order: title, club_id, court_id, client_id, court_type,
+    created_by_user, start_date, end_date, start_time, end_time, duration,
+    chargingTypeId, partners, partner_m, is_paid_reservation, price,
+    booking_type, splitPayment, gameType, (notMemberForce only if set).
+    Each partner: {user_id, position, type}.
+
+    Some values are runtime-sourced (user id, chargingTypeId, booking_type,
+    gameType, price) and are never guessed here; a real booking is refused until
+    they are supplied (see _missing_for_real_booking). A dry run returns whatever
+    is present so the shape can be inspected. Cancellation does NOT use this — it
+    is the simple, verified PATCH /users/reservations/cancel.
     """
     def g(*keys: str, default: Any = None) -> Any:
         for k in keys:
@@ -66,18 +99,38 @@ def build_reservation_payload(params: dict[str, Any]) -> dict[str, Any]:
                 return params[k]
         return default
 
-    return {
+    client_id = g("client_id", "user_id")
+    partners = params.get("partners") or []
+    reservation: dict[str, Any] = {
+        "title": g("title", default=""),
         "club_id": g("club_id"),
         "court_id": g("court_id"),
+        "client_id": client_id,
         "court_type": g("court_type"),
+        "created_by_user": g("created_by_user", "client_id", "user_id"),
         "start_date": g("start_date", "date"),
-        "start_time": g("start_time", "time"),
         "end_date": g("end_date", "date"),
+        "start_time": g("start_time", "time"),
         "end_time": g("end_time"),
         "duration": g("duration", default=60),
+        "chargingTypeId": g("chargingTypeId", "charging_type_id"),
+        "partners": partners,
+        "partner_m": params.get("partner_m", False),
+        "is_paid_reservation": params.get("is_paid_reservation", False),
         "price": g("price"),
-        "title": g("title", default=""),
-        "type": g("type", default="reservation"),
+        "booking_type": g("booking_type"),
+        "splitPayment": params.get("splitPayment", params.get("split_payment", False)),
+        "gameType": g("gameType", "game_type"),
+    }
+    # notMemberForce is emitted by the app only when set.
+    if params.get("notMemberForce") is not None:
+        reservation["notMemberForce"] = params["notMemberForce"]
+
+    return {
+        "reservation": reservation,
+        "ticketCredit": params.get("ticket_credit"),
+        "chargingDetails": params.get("charging_details"),
+        "partners": partners,
     }
 
 
@@ -228,6 +281,16 @@ class LazuzBookingManager:
             if req.dry_run:
                 _LOGGER.info("Lazuz DRY-RUN booking confirmed — no reservation created")
                 return {"dry_run": True, "would_send": payload}
+            missing = _missing_for_real_booking(req.params)
+            if missing:
+                # Never send a real, money-moving booking with guessed/absent values.
+                _LOGGER.warning("Lazuz real booking refused: payload incomplete")
+                raise HomeAssistantError(
+                    "Real Lazuz booking is not enabled yet: the create payload still "
+                    "needs " + ", ".join(missing) + " (from the account, the club's "
+                    "charging/booking settings, the sport selection and check-price). "
+                    "Nothing was booked."
+                )
             result = await client.async_create_reservation(payload)
             _LOGGER.info("Lazuz booking executed after user confirmation")
             return result

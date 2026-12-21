@@ -51,25 +51,47 @@ def _client() -> SimpleNamespace:
     )
 
 
-# ---- build_reservation_payload -------------------------------------------
-def test_build_payload_maps_and_falls_back():
+# ---- build_reservation_payload (nested shape, verified vs the app) -------
+def test_build_payload_is_nested_with_four_top_keys():
     p = booking.build_reservation_payload({
         "club_id": "5", "court_id": "7", "court_type": "3",
         "date": "2026-12-26", "start_time": "20:00", "duration": "60", "price": "35",
     })
-    assert p["club_id"] == "5"
-    assert p["court_id"] == "7"
-    assert p["start_time"] == "20:00"
+    # outer body is {reservation, ticketCredit, chargingDetails, partners}
+    assert set(p) == {"reservation", "ticketCredit", "chargingDetails", "partners"}
+    r = p["reservation"]
+    assert r["club_id"] == "5"
+    assert r["court_id"] == "7"
+    assert r["start_time"] == "20:00"
     # date falls back to both start_date and end_date
-    assert p["start_date"] == "2026-12-26"
-    assert p["end_date"] == "2026-12-26"
-    assert p["duration"] == "60"
+    assert r["start_date"] == "2026-12-26"
+    assert r["end_date"] == "2026-12-26"
+    assert r["duration"] == "60"
+    # solo-booking defaults
+    assert r["partners"] == [] and p["partners"] == []
+    assert r["partner_m"] is False
+    assert r["splitPayment"] is False
+    assert p["ticketCredit"] is None and p["chargingDetails"] is None
+    # notMemberForce omitted unless set
+    assert "notMemberForce" not in r
 
 
-def test_build_payload_duration_default():
-    p = booking.build_reservation_payload({"club_id": "5"})
-    assert p["duration"] == 60
-    assert p["title"] == ""
+def test_build_payload_client_id_falls_back_to_user_id_and_notmemberforce():
+    p = booking.build_reservation_payload({"club_id": "5", "user_id": 42, "notMemberForce": True})
+    r = p["reservation"]
+    assert r["client_id"] == 42
+    assert r["created_by_user"] == 42
+    assert r["duration"] == 60
+    assert r["title"] == ""
+    assert r["notMemberForce"] is True
+
+
+def test_missing_for_real_booking_lists_absent_values():
+    missing = booking._missing_for_real_booking({"club_id": "5"})
+    assert "chargingTypeId" in missing and "client_id" in missing and "price" in missing
+    # a complete set reports nothing missing
+    full = {k: "x" for k in booking.REQUIRED_FOR_REAL_BOOKING}
+    assert booking._missing_for_real_booking(full) == []
 
 
 # ---- request creation + notification -------------------------------------
@@ -172,7 +194,8 @@ async def test_book_dry_run_confirmed_posts_nothing():
 
 
 @pytest.mark.asyncio
-async def test_book_real_confirmed_posts_payload():
+async def test_book_real_incomplete_is_refused_not_sent():
+    # A non-dry-run booking with runtime values missing must NOT be sent.
     hass = _FakeHass()
     client = _client()
     hass.set_entry("E1", client)
@@ -183,12 +206,34 @@ async def test_book_real_confirmed_posts_payload():
                 "date": "2026-12-26", "start_time": "20:00", "duration": "60"},
         summary="book?", dry_run=False, notify_service="notify.x",
     )
+    with pytest.raises(HomeAssistantError):
+        await mgr.async_confirm(out["request_id"])
+    client.async_create_reservation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_book_real_complete_posts_nested_payload():
+    hass = _FakeHass()
+    client = _client()
+    hass.set_entry("E1", client)
+    mgr = booking.LazuzBookingManager(hass)
+    params = {
+        "title": "Tennis", "club_id": "5", "court_id": "7", "court_type": "3",
+        "user_id": 42, "date": "2026-12-26", "start_time": "20:00",
+        "end_date": "2026-12-26", "end_time": "21:00", "duration": "60",
+        "chargingTypeId": "1", "booking_type": "regular", "gameType": "single", "price": "35",
+    }
+    out = await mgr.async_create_request(
+        action="book", entry_id="E1", params=params,
+        summary="book?", dry_run=False, notify_service="notify.x",
+    )
     await mgr.async_confirm(out["request_id"])
     client.async_create_reservation.assert_awaited_once()
-    payload = client.async_create_reservation.call_args[0][0]
-    assert payload["club_id"] == "5"
-    assert payload["start_date"] == "2026-12-26"
-    assert payload["start_time"] == "20:00"
+    body = client.async_create_reservation.call_args[0][0]
+    assert set(body) == {"reservation", "ticketCredit", "chargingDetails", "partners"}
+    assert body["reservation"]["club_id"] == "5"
+    assert body["reservation"]["client_id"] == 42
+    assert body["reservation"]["start_date"] == "2026-12-26"
 
 
 @pytest.mark.asyncio

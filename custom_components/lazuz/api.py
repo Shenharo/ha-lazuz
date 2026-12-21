@@ -352,14 +352,15 @@ class LazuzClient:
         return await self._request("GET", "/client-app/reservation/court", params={"resId": res_id})
 
     async def async_create_reservation(self, payload: dict[str, Any]) -> Any:
-        """POST /users/reservations/new — CREATE a booking. MONEY-MOVING.
+        """POST /users/reservations/new/ — CREATE a booking. MONEY-MOVING.
 
-        Mirrors the app's reservation create call (res_service.dart). This is
-        never reached by a service call or the assistant directly, and never in
-        tests or a dry run: only a user-confirmed booking request executes it
-        (see booking.py). The payload is assembled by booking.build_reservation_payload.
+        Path and body mirror the app exactly (res_service.dart / create_res_payload.dart,
+        build 40303): the trailing slash is the app's, and the body is the nested
+        CreateReservationPayload that booking.build_reservation_payload assembles.
+        Never reached by a service call or the assistant directly, and never in
+        tests or a dry run: only a user-confirmed, complete booking request executes it.
         """
-        return await self._request("POST", "/users/reservations/new", payload=payload)
+        return await self._request("POST", "/users/reservations/new/", payload=payload)
 
     # ---- clubs / courts / availability -------------------------------
     async def async_available_slots(
