@@ -1,6 +1,8 @@
 """Lazuz calendar — upcoming reservations as events."""
 from __future__ import annotations
 
+PARALLEL_UPDATES = 0
+
 from datetime import datetime, timedelta, timezone
 from typing import Any
 

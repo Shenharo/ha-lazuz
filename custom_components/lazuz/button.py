@@ -1,6 +1,8 @@
 """Lazuz buttons (door open). Pressing performs a real-world action."""
 from __future__ import annotations
 
+PARALLEL_UPDATES = 1
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback

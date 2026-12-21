@@ -1,6 +1,8 @@
 """Lazuz binary sensors."""
 from __future__ import annotations
 
+PARALLEL_UPDATES = 0
+
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,

@@ -56,10 +56,10 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await self._client.async_request_sms(self._phone, self._name or "")
         except LazuzAuthError as err:
-            _LOGGER.error("signup-sms rejected: %s", err)
+            _LOGGER.debug("signup-sms rejected (likely a bad phone number): %s", err)
             return {"base": "sms_request_failed"}
         except LazuzApiError as err:
-            _LOGGER.error("signup-sms failed: %s", err)
+            _LOGGER.warning("signup-sms failed (Lazuz server): %s", err)
             return {"base": "sms_request_failed"}
         except Exception:  # noqa: BLE001
             _LOGGER.exception("unexpected error requesting SMS")
@@ -96,10 +96,10 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._phone, code, self._name or ""
                 )
             except LazuzAuthError as err:
-                _LOGGER.error("verification rejected: %s", err)
+                _LOGGER.debug("verification rejected (wrong or expired code): %s", err)
                 errors["base"] = "invalid_code"
             except LazuzApiError as err:
-                _LOGGER.error("verification failed: %s", err)
+                _LOGGER.warning("verification failed (Lazuz server): %s", err)
                 errors["base"] = "verify_failed"
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("unexpected error verifying SMS")

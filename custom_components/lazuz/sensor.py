@@ -1,6 +1,8 @@
 """Lazuz sensors."""
 from __future__ import annotations
 
+PARALLEL_UPDATES = 0
+
 from datetime import datetime, timezone
 from typing import Any
 
