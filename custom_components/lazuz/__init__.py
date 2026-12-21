@@ -204,22 +204,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
                         options.append({"club_id": cid, "club_name": name, "distance": dist,
                                         "court_type": court_type, "time": t,
                                         "duration": duration, "price": slot.get("price")})
-            # Fallback only if club-list carried no embedded availability: ask the
-            # nearest three clubs directly.
-            if clubs_found and not options and not errors:
-                for info in clubs_found[:3]:
-                    cid = info["club_id"]
-                    try:
-                        slots = await client.async_available_slots(cid, date, duration, court_type, from_time=time_from)
-                    except Exception as err:  # noqa: BLE001
-                        errors.append(f"club {cid}: {err}")
-                        continue
-                    for slot in _as_list(slots):
-                        t = _slot_time(slot)
-                        if _in_window(t):
-                            options.append({"club_id": cid, "club_name": info["name"],
-                                            "distance": info["distance"], "court_type": court_type,
-                                            "time": t, "duration": duration, "price": slot.get("price")})
+            # No per-club fallback loop: the app gets everything from this single
+            # club-list call, so we do too. If the response carried clubs but no
+            # embedded slots, the caller can query one specific club on demand.
         else:
             # A specific club, or the user's favorites.
             for cid in ([explicit_club] if explicit_club else favs) or []:

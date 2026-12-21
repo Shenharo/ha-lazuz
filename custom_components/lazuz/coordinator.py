@@ -28,6 +28,9 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(hass, _LOGGER, name="lazuz", update_interval=UPDATE_INTERVAL)
         self.entry = entry
         self.client = client
+        # Static catalog — the court-type list almost never changes, so fetch it
+        # once and reuse it rather than hitting the server every poll.
+        self._court_types: Any = None
 
     @property
     def club_id(self) -> Any:
@@ -57,10 +60,12 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except LazuzApiError as err:
             raise UpdateFailed(f"fetch failed: {err}") from err
 
-        try:
-            data["court_types"] = await self.client.async_court_types()
-        except LazuzApiError as err:
-            _LOGGER.debug("court-type catalog fetch failed: %s", err)
+        if self._court_types is None:
+            try:
+                self._court_types = await self.client.async_court_types()
+            except LazuzApiError as err:
+                _LOGGER.debug("court-type catalog fetch failed: %s", err)
+        data["court_types"] = self._court_types or []
 
         if self.club_id:
             try:

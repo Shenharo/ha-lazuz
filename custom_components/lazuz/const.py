@@ -39,7 +39,12 @@ CONF_NAME = "name"                    # the member's registered display name (re
 CONF_CODE = "code"
 
 # --- polling ----------------------------------------------------------------
-UPDATE_INTERVAL = timedelta(minutes=5)
+# The app does NO periodic background polling — it fetches on demand when the
+# user opens a screen. Home Assistant must poll to keep entities fresh, so we
+# keep that to the gentlest cadence that still makes the "next reservation"
+# sensor useful: once every 30 minutes, far lighter than a person refreshing
+# the app. Static catalogs (court types) are fetched once, not every cycle.
+UPDATE_INTERVAL = timedelta(minutes=30)
 RESERVATION_LOOKAHEAD_DAYS = 30
 RESERVATION_LOOKBACK_DAYS = 1
 
