@@ -1,0 +1,10 @@
+{
+  "services": {
+    "find_court": { "service": "mdi:tennis" },
+    "query_availability": { "service": "mdi:calendar-search" },
+    "cancel_reservation": { "service": "mdi:calendar-remove" },
+    "open_door": { "service": "mdi:door-open" },
+    "get_charging_url": { "service": "mdi:credit-card-outline" },
+    "pay_reservation": { "service": "mdi:cash-check" }
+  }
+}

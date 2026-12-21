@@ -20,6 +20,11 @@ from datetime import timedelta
 
 DOMAIN = "lazuz"
 
+# The component ships its own logo and serves it from a static HTTP path (see
+# __init__.py). Entities use this as their entity_picture so the Lazuz mark
+# shows in the UI without a PR to the home-assistant/brands repository.
+LOGO_URL = "/lazuz/logo.png"
+
 # --- API hosts (from the app's environment configuration) -------------------
 BASE_PROD = "https://server.lazuz.co.il"
 BASE_STAGING = "https://server-dev.lazuz.co.il"

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
@@ -22,12 +24,37 @@ from .const import (
     CONF_REFRESH_TOKEN,
     DEFAULT_BASE,
     DOMAIN,
+    LOGO_URL,
 )
 from .coordinator import LazuzCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CALENDAR, Platform.SENSOR]
+
+# Absolute path to the logo bundled inside this component directory.
+_LOGO_FILE = os.path.join(os.path.dirname(__file__), "logo.png")
+# Registering a static path twice raises, and async_setup_entry runs per entry
+# and on every reload, so guard registration to once per HA process.
+_LOGO_REGISTERED = False
+
+
+async def _async_register_logo(hass: HomeAssistant) -> None:
+    """Serve the bundled logo at LOGO_URL so entities can use it as a picture.
+
+    This is the supported local way to surface the integration's mark in the
+    UI without submitting it to the home-assistant/brands repository.
+    """
+    global _LOGO_REGISTERED
+    if _LOGO_REGISTERED:
+        return
+    _LOGO_REGISTERED = True
+    try:
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(LOGO_URL, _LOGO_FILE, False)]
+        )
+    except Exception as err:  # noqa: BLE001  (the logo is cosmetic; never fail setup)
+        _LOGGER.debug("Could not register Lazuz logo static path: %s", err)
 
 
 @dataclass
@@ -40,6 +67,8 @@ type LazuzConfigEntry = ConfigEntry[LazuzRuntimeData]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bool:
+    await _async_register_logo(hass)
+
     client = LazuzClient(
         async_get_clientsession(hass),
         entry.data.get(CONF_BASE_URL, DEFAULT_BASE),
