@@ -13,18 +13,26 @@ from custom_components.lazuz._search import (
     _club_price,
     _dedup_options,
     _slot_field,
-    resolve_city,
+    search_city,
 )
 
 
 class _FakeClient:
-    def __init__(self, payload):
-        self._payload = payload
-        self.terms: list[str] = []
+    """Fakes the two calls search_city makes: /search then /clubs-by-ids."""
 
-    async def async_geolocation_cities(self, term):
+    def __init__(self, search_result, batch_result):
+        self._search = search_result
+        self._batch = batch_result
+        self.terms: list[str] = []
+        self.batched_ids: list[str] = []
+
+    async def async_search_clubs(self, term):
         self.terms.append(term)
-        return self._payload
+        return self._search
+
+    async def async_clubs_by_ids(self, club_ids, date, duration, court_type=None, category=None):
+        self.batched_ids.append(club_ids)
+        return self._batch
 
 
 def test_as_list_handles_list_and_wrapped():
@@ -86,26 +94,39 @@ def test_dedup_options_prefers_real_court_id():
 
 
 @pytest.mark.asyncio
-async def test_resolve_city_returns_first_usable_match():
-    client = _FakeClient({"data": [
-        {"cityName": "גן יבנה", "latitude": 31.78, "longitude": 34.70, "placeId": "x"},
-        {"cityName": "other", "latitude": 32.0, "longitude": 34.8},
-    ]})
-    out = await resolve_city(client, "גן יבנה")
-    assert out == (31.78, 34.70, "גן יבנה")
-    assert client.terms == ["גן יבנה"]  # one call, the app's own pattern
+async def test_search_city_finds_clubs_by_term_then_batches_slots():
+    # /client-app/search returns clubs by text; the clubs-by-ids batch returns
+    # each club's available times (the app's two-call pattern).
+    search = {"results": [{"id": 42, "name": "Gan Yavne Tennis"}]}
+    batch = [{"id": 42, "name": "Gan Yavne Tennis", "rentPrice": 60,
+              "courts": [{"courtId": 7, "availbleTimeSlot": ["20:00:00", "21:00:00"]}]}]
+    client = _FakeClient(search, batch)
+    clubs_found, options, errors = await search_city(
+        client, "גן יבנה", court_type=3, category=1, date="2026-12-21",
+        duration="60", time_from="17:00", time_to=None, check_nearest=15)
+    assert client.terms == ["גן יבנה"]       # one text call
+    assert client.batched_ids == ["42"]      # one batch call, the app's pattern
+    assert errors == []
+    assert {o["time"] for o in options} == {"20:00", "21:00"}
+    assert all(o["club_id"] == 42 and o["price"] == 60 for o in options)
+    assert clubs_found[0]["slot_count"] == 2
 
 
 @pytest.mark.asyncio
-async def test_resolve_city_skips_entries_without_coords():
-    client = _FakeClient([
-        {"cityName": "no coords"},
-        {"cityName": "has coords", "latitude": 1.5, "longitude": 2.5},
-    ])
-    assert await resolve_city(client, "q") == (1.5, 2.5, "has coords")
+async def test_search_city_respects_time_window():
+    search = {"results": [{"id": 1, "name": "C"}]}
+    batch = [{"id": 1, "courts": [{"courtId": 2, "availbleTimeSlot": ["16:00:00", "20:00:00"]}]}]
+    _, options, _ = await search_city(
+        _FakeClient(search, batch), "x", court_type=3, category=1, date="d",
+        duration="60", time_from="17:00", time_to=None, check_nearest=15)
+    assert [o["time"] for o in options] == ["20:00"]  # 16:00 filtered out
 
 
 @pytest.mark.asyncio
-async def test_resolve_city_returns_none_when_empty():
-    assert await resolve_city(_FakeClient({"data": []}), "nowhere") is None
-    assert await resolve_city(_FakeClient(None), "nowhere") is None
+async def test_search_city_no_matches_returns_empty():
+    client = _FakeClient({"results": []}, [])
+    clubs_found, options, errors = await search_city(
+        client, "nowhere", court_type=None, category=None, date="d",
+        duration="60", time_from=None, time_to=None, check_nearest=15)
+    assert clubs_found == [] and options == [] and errors == []
+    assert client.batched_ids == []  # no clubs -> no batch call

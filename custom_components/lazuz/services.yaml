@@ -50,9 +50,9 @@ find_court:
     city:
       name: City or place
       description: >-
-        Search near a named place instead of home, e.g. "גן יבנה", "חולון",
-        "Tel Aviv". Resolved to coordinates via Lazuz's own location picker,
-        exactly as choosing a city in the app. Overrides favorites and the home
+        Search clubs by a place or name instead of near home, e.g. "גן יבנה",
+        "חולון", "Tel Aviv". Uses Lazuz's own search (the app's search box), so a
+        term matches club names and locations. Overrides favorites and the home
         default; omit to search near home.
       required: false
       example: גן יבנה

@@ -160,25 +160,64 @@ def _in_window(t: Any, time_from: Any, time_to: Any) -> bool:
     return True
 
 
-async def resolve_city(client: LazuzClient, term: str) -> tuple[Any, Any, str] | None:
-    """Resolve a typed place name to (lat, lng, city_name), or None if not found.
+async def _batch_club_slots(
+    client: LazuzClient,
+    clubs_found: list[dict[str, Any]],
+    *,
+    court_type: Any,
+    category: Any,
+    date: str,
+    duration: str,
+    time_from: Any,
+    time_to: Any,
+    check_nearest: Any,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fetch slots + prices for a set of clubs in ONE /clubs-by-ids/ call.
 
-    Uses the app's own /geolocation/cities picker: one call, first usable match.
-    The caller then runs the normal club search at those coordinates, so searching
-    another city is the same request pattern as searching near home.
+    Shared by the geo search and the city search: both first get a list of clubs
+    (by location or by text), then this single batch returns each club's
+    available times and rent price together — like the app loading the clubs in
+    view, never a per-club loop. Updates each ``clubs_found`` entry in place with
+    its price and slot count, and returns (options, errors).
     """
-    data = await client.async_geolocation_cities(term)
-    for city in _as_list(data):
-        lat = city.get("latitude")
-        lng = city.get("longitude")
-        if lat is None:
-            lat = city.get("lat")
-        if lng is None:
-            lng = city.get("lng")
-        if lat is not None and lng is not None:
-            name = city.get("cityName") or city.get("name") or term
-            return lat, lng, str(name)
-    return None
+    errors: list[str] = []
+    options: list[dict[str, Any]] = []
+    club_meta = {e["club_id"]: e for e in clubs_found if e.get("club_id") is not None}
+    try:
+        n = int(check_nearest)
+    except (TypeError, ValueError):
+        n = 15
+    n = max(0, min(n, 40))
+    nearest_ids = [e["club_id"] for e in sorted(
+        (e for e in clubs_found if e.get("club_id") is not None),
+        key=lambda e: e["distance"] if isinstance(e.get("distance"), (int, float)) else 1e12,
+    )[:n]]
+    if not nearest_ids:
+        return options, errors
+    try:
+        batch = await client.async_clubs_by_ids(
+            ",".join(str(i) for i in nearest_ids), date, duration, court_type, category)
+    except Exception as err:  # noqa: BLE001
+        batch = None
+        errors.append(f"slots/price batch: {err}")
+    for club in _as_list(batch):
+        cid = club.get("club_id") or club.get("clubId") or club.get("id") or club.get("_id")
+        meta = club_meta.get(cid, {})
+        name = meta.get("name") or club.get("name") or club.get("clubName") or club.get("club_name")
+        dist = meta.get("distance")
+        price = _club_price(club)
+        slots = _availability_times(club)
+        if cid in club_meta:
+            club_meta[cid]["price"] = price
+            club_meta[cid]["slot_count"] = len(slots)
+        for slot in slots:
+            if _in_window(slot["time"], time_from, time_to):
+                options.append({"club_id": cid, "club_name": name, "distance": dist,
+                                "court_type": court_type, "time": slot["time"],
+                                "court_id": slot["court_id"],
+                                "duration": duration,
+                                "price": slot["price"] if slot["price"] not in (None, "") else price})
+    return options, errors
 
 
 async def search_nearby(
@@ -194,65 +233,58 @@ async def search_nearby(
     time_to: Any,
     check_nearest: Any,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """The app's geo search: /club-list/ for nearby clubs, then ONE /clubs-by-ids/.
-
-    That second batch call returns each club's available times AND its rent price
-    together — the club list itself carries neither, and there is never a
-    per-club loop. Returns (clubs_found, options, errors).
-    """
+    """The app's geo search: /club-list/ for nearby clubs, then the clubs-by-ids batch."""
     errors: list[str] = []
     clubs_found: list[dict[str, Any]] = []
-    options: list[dict[str, Any]] = []
     try:
         clubs = await client.async_clubs_near(str(lat), str(lng), court_type, date, duration, category)
     except Exception as err:  # noqa: BLE001
         clubs = None
         errors.append(f"club search: {err}")
-    club_meta: dict[Any, dict[str, Any]] = {}
     for c in _as_list(clubs):
         cid = c.get("club_id") or c.get("clubId") or c.get("id") or c.get("_id")
         name = c.get("name") or c.get("title") or c.get("clubName") or c.get("club_name")
         dist = c.get("distance") or c.get("distanceKm") or c.get("dist") or c.get("km")
-        entry = {"club_id": cid, "name": name, "distance": dist, "price": None, "slot_count": 0}
-        clubs_found.append(entry)
-        if cid is not None:
-            club_meta[cid] = entry
-    # Batch the nearest clubs in a single call (bounded), like the app loading the
-    # clubs in view — never a per-club loop.
+        clubs_found.append({"club_id": cid, "name": name, "distance": dist, "price": None, "slot_count": 0})
+    options, berrors = await _batch_club_slots(
+        client, clubs_found, court_type=court_type, category=category, date=date,
+        duration=duration, time_from=time_from, time_to=time_to, check_nearest=check_nearest)
+    return clubs_found, options, errors + berrors
+
+
+async def search_city(
+    client: LazuzClient,
+    term: str,
+    *,
+    court_type: Any,
+    category: Any,
+    date: str,
+    duration: str,
+    time_from: Any,
+    time_to: Any,
+    check_nearest: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Search clubs by a typed place/name, as the app's search box does.
+
+    GET /client-app/search?term=<text> returns the matching clubs; the same
+    clubs-by-ids batch then fetches their slots and prices. One text call plus one
+    batch call — the app's own pattern, no geocoding and no per-club loop.
+    """
+    errors: list[str] = []
+    clubs_found: list[dict[str, Any]] = []
     try:
-        n = int(check_nearest)
-    except (TypeError, ValueError):
-        n = 15
-    n = max(0, min(n, 40))
-    nearest_ids = [e["club_id"] for e in sorted(
-        (e for e in clubs_found if e.get("club_id") is not None),
-        key=lambda e: e["distance"] if isinstance(e.get("distance"), (int, float)) else 1e12,
-    )[:n]]
-    if nearest_ids:
-        try:
-            batch = await client.async_clubs_by_ids(
-                ",".join(str(i) for i in nearest_ids), date, duration, court_type, category)
-        except Exception as err:  # noqa: BLE001
-            batch = None
-            errors.append(f"slots/price batch: {err}")
-        for club in _as_list(batch):
-            cid = club.get("club_id") or club.get("clubId") or club.get("id") or club.get("_id")
-            meta = club_meta.get(cid, {})
-            name = meta.get("name") or club.get("name") or club.get("clubName") or club.get("club_name")
-            dist = meta.get("distance")
-            price = _club_price(club)
-            slots = _availability_times(club)
-            if cid in club_meta:
-                club_meta[cid]["price"] = price
-                club_meta[cid]["slot_count"] = len(slots)
-            for slot in slots:
-                if _in_window(slot["time"], time_from, time_to):
-                    options.append({"club_id": cid, "club_name": name, "distance": dist,
-                                    "court_type": court_type, "time": slot["time"],
-                                    "court_id": slot["court_id"],
-                                    "duration": duration,
-                                    "price": slot["price"] if slot["price"] not in (None, "") else price})
-    return clubs_found, options, errors
+        res = await client.async_search_clubs(term)
+    except Exception as err:  # noqa: BLE001
+        res = None
+        errors.append(f"city search: {err}")
+    for c in _as_list(res):
+        cid = c.get("club_id") or c.get("clubId") or c.get("id") or c.get("_id")
+        name = c.get("name") or c.get("title") or c.get("clubName") or c.get("club_name")
+        clubs_found.append({"club_id": cid, "name": name, "distance": None, "price": None, "slot_count": 0})
+    options, berrors = await _batch_club_slots(
+        client, clubs_found, court_type=court_type, category=category, date=date,
+        duration=duration, time_from=time_from, time_to=time_to, check_nearest=check_nearest)
+    return clubs_found, options, errors + berrors
 
 
 async def search_known_clubs(

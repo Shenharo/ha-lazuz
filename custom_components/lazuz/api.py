@@ -393,16 +393,15 @@ class LazuzClient:
                     "court_type": court_type, "category": category},
         )
 
-    async def async_geolocation_cities(self, term: str) -> Any:
-        """Resolve a typed place to coordinates, as the app's location picker does.
+    async def async_search_clubs(self, term: str) -> Any:
+        """Text search for clubs by name or place, as the app's search box does.
 
-        GET /client-app/geolocation/cities?term=<text> returns a list of
-        {cityName, latitude, longitude, placeId, type}. One call, exactly what the
-        app sends when you pick a city; the normal club search then runs at those
-        coordinates — no extra polling, same request pattern as the app.
+        GET /client-app/search?term=<text> returns {"results": [club, ...]}. This
+        is exactly what the app's search field sends (one call, no polling); the
+        normal clubs-by-ids batch then fetches those clubs' slots and prices.
         """
         return await self._request(
-            "GET", "/client-app/geolocation/cities", params={"term": term})
+            "GET", "/client-app/search", params={"term": term})
 
     async def async_club_info(self, club_id: Any) -> Any:
         return await self._request("GET", "/client-app/clubs/", params={"club_id": club_id})
