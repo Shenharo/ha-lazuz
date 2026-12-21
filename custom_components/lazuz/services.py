@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
+from ._parse import cancel_by_time
 from ._resolve import (
     _collect_reservations,
     _first_runtime,
@@ -173,8 +174,16 @@ def async_register_services(hass: HomeAssistant) -> None:
             "chargingTypeId": call.data.get("charging_type_id"),
         }
         # Fill the runtime-sourced values in the app's own pattern (reads only:
-        # user id, concrete court_id, charging default, check-price). Never books.
+        # user id, concrete court_id, charging default, cancellation window,
+        # check-price). Never books.
         params = await prepare_booking(entry, params)
+        # Show the cancellation policy up front, as the app does before booking.
+        hours = params.get("cancelation_hours")
+        deadline = cancel_by_time(date, tstart, hours)
+        if deadline is not None:
+            summary += f"\nניתן יהיה לבטל עד {deadline:%d/%m %H:%M}"
+            if hours:
+                summary += f" (עד {hours} שעות לפני)"
         notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
         return await get_manager(hass).async_create_request(
             action="book", entry_id=entry.entry_id, params=params, summary=summary,

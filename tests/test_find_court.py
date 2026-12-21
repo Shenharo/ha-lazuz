@@ -113,6 +113,21 @@ async def test_search_city_finds_clubs_by_term_then_batches_slots():
 
 
 @pytest.mark.asyncio
+async def test_search_city_attaches_cancellation_policy():
+    # The club object carries cancelation_time (hours); each option gets a
+    # computed cancel-by moment (slot start minus those hours).
+    search = {"results": [{"id": 9, "name": "C"}]}
+    batch = [{"id": 9, "cancelation_time": 2,
+              "courts": [{"courtId": 1, "availbleTimeSlot": ["18:00:00"]}]}]
+    clubs_found, options, _ = await search_city(
+        _FakeClient(search, batch), "x", court_type=3, category=1,
+        date="2026-12-26", duration="60", time_from=None, time_to=None, check_nearest=15)
+    assert options[0]["cancelation_hours"] == 2
+    assert options[0]["cancel_by"] == "2026-12-26 16:00"
+    assert clubs_found[0]["cancelation_hours"] == 2
+
+
+@pytest.mark.asyncio
 async def test_search_city_respects_time_window():
     search = {"results": [{"id": 1, "name": "C"}]}
     batch = [{"id": 1, "courts": [{"courtId": 2, "availbleTimeSlot": ["16:00:00", "20:00:00"]}]}]

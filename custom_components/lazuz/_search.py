@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from .api import LazuzClient
-from ._parse import pick_list
+from ._parse import cancel_by_time, cancelation_hours, pick_list
 from .coordinator import LazuzCoordinator
 
 # Club/favorite payloads wrap their list under different keys than reservations
@@ -206,17 +206,24 @@ async def _batch_club_slots(
         name = meta.get("name") or club.get("name") or club.get("clubName") or club.get("club_name")
         dist = meta.get("distance")
         price = _club_price(club)
+        # Cancellation policy (hours before start) rides along in the club object,
+        # the same field the app shows before you book — no extra call.
+        hours = cancelation_hours(club)
         slots = _availability_times(club)
         if cid in club_meta:
             club_meta[cid]["price"] = price
             club_meta[cid]["slot_count"] = len(slots)
+            club_meta[cid]["cancelation_hours"] = hours
         for slot in slots:
             if _in_window(slot["time"], time_from, time_to):
+                deadline = cancel_by_time(date, slot["time"], hours)
                 options.append({"club_id": cid, "club_name": name, "distance": dist,
                                 "court_type": court_type, "time": slot["time"],
                                 "court_id": slot["court_id"],
                                 "duration": duration,
-                                "price": slot["price"] if slot["price"] not in (None, "") else price})
+                                "price": slot["price"] if slot["price"] not in (None, "") else price,
+                                "cancelation_hours": hours,
+                                "cancel_by": deadline.strftime("%Y-%m-%d %H:%M") if deadline else None})
     return options, errors
 
 

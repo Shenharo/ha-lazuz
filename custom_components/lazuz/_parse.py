@@ -1,7 +1,7 @@
 """Defensive parsing of unknown-shape API payloads (verify shapes with live data)."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 _LIST_KEYS = ("reservations", "data", "items", "result", "results")
@@ -73,3 +73,40 @@ def reservation_title(r: dict[str, Any]) -> str:
 def reservation_cancel_until(r: dict[str, Any]) -> datetime | None:
     """The moment until which this reservation may be cancelled, or None if absent."""
     return parse_dt(_first(r, _CANCEL_KEYS))
+
+
+# A club's "cancel until N hours before start" policy. The app reads it from the
+# club object / booking settings (field cancelation_time, in hours) and shows it
+# before you book; we read the same field from data we already fetch.
+_CANCEL_HOURS_KEYS = (
+    "cancelation_time", "cancelationTime", "cancelation",
+    "cancellation_time", "cancelationHours",
+)
+
+
+def cancelation_hours(obj: Any) -> Any:
+    """Hours-before-start cancellation window from a club object or its settings."""
+    def _find(s: Any) -> Any:
+        if isinstance(s, dict):
+            for k in _CANCEL_HOURS_KEYS:
+                if s.get(k) not in (None, ""):
+                    return s.get(k)
+            for wrap in ("data", "result", "settings"):
+                if isinstance(s.get(wrap), dict):
+                    got = _find(s[wrap])
+                    if got is not None:
+                        return got
+        return None
+    return _find(obj)
+
+
+def cancel_by_time(date: Any, time_hhmm: Any, hours: Any) -> datetime | None:
+    """A slot's cancel-by moment: (date + time) minus `hours`, or None if unknown."""
+    try:
+        h = float(hours)
+    except (TypeError, ValueError):
+        return None
+    base = parse_dt(f"{date}T{time_hhmm}") if date and time_hhmm else None
+    if base is None:
+        return None
+    return base - timedelta(hours=h)

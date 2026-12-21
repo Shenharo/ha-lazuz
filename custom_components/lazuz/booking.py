@@ -24,6 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 
 from .api import LazuzError
+from ._parse import cancelation_hours
 from .const import (
     ACTION_CONFIRM,
     ACTION_DISMISS,
@@ -262,15 +263,24 @@ async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
         except LazuzError as err:
             _LOGGER.debug("court lookup for booking failed: %s", err)
 
-    if p.get("chargingTypeId") in (None, "") and p.get("club_id"):
+    # Booking settings carry both the charge options and the cancellation window;
+    # the app loads them when you open the booking screen, so one fetch here is
+    # app-faithful (no extra call) and feeds both.
+    if p.get("club_id"):
         try:
-            ct, is_paid = _charging_default(await client.async_booking_settings(p["club_id"]))
-            if ct is not None:
-                p["chargingTypeId"] = ct
-            if is_paid is not None:
-                p.setdefault("is_paid_reservation", is_paid)
+            settings = await client.async_booking_settings(p["club_id"])
         except LazuzError as err:
             _LOGGER.debug("booking-settings lookup failed: %s", err)
+        else:
+            if p.get("chargingTypeId") in (None, ""):
+                ct, is_paid = _charging_default(settings)
+                if ct is not None:
+                    p["chargingTypeId"] = ct
+                if is_paid is not None:
+                    p.setdefault("is_paid_reservation", is_paid)
+            hours = cancelation_hours(settings)
+            if hours is not None:
+                p.setdefault("cancelation_hours", hours)
 
     if p.get("price") in (None, "") and p.get("club_id") and start:
         try:
