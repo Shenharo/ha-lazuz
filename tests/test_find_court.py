@@ -13,6 +13,7 @@ from custom_components.lazuz._search import (
     _club_price,
     _dedup_options,
     _slot_field,
+    enrich_cancellation,
     search_city,
 )
 
@@ -125,6 +126,38 @@ async def test_search_city_attaches_cancellation_policy():
     assert options[0]["cancelation_hours"] == 2
     assert options[0]["cancel_by"] == "2026-12-26 16:00"
     assert clubs_found[0]["cancelation_hours"] == 2
+
+
+class _SettingsClient:
+    """Fakes per-club booking-settings lookups for enrich_cancellation."""
+
+    def __init__(self, hours_by_club):
+        self._hours = hours_by_club
+        self.looked_up: list = []
+
+    async def async_booking_settings(self, club_id):
+        self.looked_up.append(club_id)
+        h = self._hours.get(club_id)
+        return {"cancelation_time": h} if h is not None else {}
+
+
+@pytest.mark.asyncio
+async def test_enrich_cancellation_fills_only_clubs_with_slots():
+    options = [
+        {"club_id": 1, "time": "18:00", "cancel_by": None, "cancelation_hours": None},
+        {"club_id": 1, "time": "19:00", "cancel_by": None, "cancelation_hours": None},
+        {"club_id": 2, "time": "20:00", "cancel_by": None, "cancelation_hours": None},
+    ]
+    clubs_found = [{"club_id": 1}, {"club_id": 2}, {"club_id": 3}]  # 3 has no slots
+    client = _SettingsClient({1: 3, 2: 24})
+    await enrich_cancellation(client, options, clubs_found, "2026-12-26")
+    # only clubs that appear in options are looked up (distinct), never club 3
+    assert sorted(client.looked_up) == [1, 2]
+    assert options[0]["cancelation_hours"] == 3
+    assert options[0]["cancel_by"] == "2026-12-26 15:00"   # 18:00 minus 3h
+    assert options[2]["cancelation_hours"] == 24
+    assert options[2]["cancel_by"] == "2026-12-25 20:00"   # 20:00 minus 24h
+    assert clubs_found[0]["cancelation_hours"] == 3
 
 
 @pytest.mark.asyncio

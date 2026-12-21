@@ -23,6 +23,7 @@ from ._search import (
     _dedup_options,
     _favorite_club_ids,
     _resolve_court_type,
+    enrich_cancellation,
     search_city,
     search_known_clubs,
     search_nearby,
@@ -96,6 +97,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         options = _dedup_options(options)
         options.sort(key=lambda o: (o.get("distance") if isinstance(o.get("distance"), (int, float)) else 1e12,
                                     o.get("time") or ""))
+        # Opt-in: fetch each candidate club's cancellation window (booking
+        # settings), only for the clubs that have slots. Off by default so a
+        # plain search keeps the app's exact call pattern.
+        if call.data.get("with_cancellation") and options:
+            await enrich_cancellation(client, options, clubs_found, date)
         return cast("ServiceResponse", {
             "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
@@ -235,6 +241,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("lat"): vol.Coerce(float),
         vol.Optional("lng"): vol.Coerce(float),
         vol.Optional("check_nearest"): vol.Coerce(int),
+        vol.Optional("with_cancellation"): cv.boolean,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "query_availability", _query_availability, schema=vol.Schema({
         vol.Required("club_id"): cv.string, vol.Required("date"): cv.string,

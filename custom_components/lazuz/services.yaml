@@ -57,6 +57,16 @@ find_court:
       required: false
       example: גן יבנה
       selector: {text: }
+    with_cancellation:
+      name: Include cancellation policy
+      description: >-
+        Also fetch each matching club's cancellation window (how many hours before
+        start you can cancel, and the resulting cancel-by time per slot). Off by
+        default; it costs one extra read per club that has slots, so turn it on
+        when the cancellation policy matters.
+      required: false
+      example: true
+      selector: {boolean: }
     lat:
       name: Latitude
       description: Latitude to search near. Omit to use Home Assistant's home location.

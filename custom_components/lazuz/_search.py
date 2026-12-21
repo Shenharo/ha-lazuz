@@ -294,6 +294,49 @@ async def search_city(
     return clubs_found, options, errors + berrors
 
 
+async def enrich_cancellation(
+    client: LazuzClient,
+    options: list[dict[str, Any]],
+    clubs_found: list[dict[str, Any]],
+    date: str,
+    *,
+    max_clubs: int = 8,
+) -> None:
+    """Fill each option's cancellation window from per-club booking settings.
+
+    Opt-in only: the app loads booking settings when you OPEN a club, not while
+    browsing a list, so the default search makes no such call. When asked, this
+    fetches settings only for the (few, capped) clubs that actually have matching
+    slots — the clubs the user is considering — one at a time, and never books.
+    """
+    club_ids: list[Any] = []
+    for o in options:
+        cid = o.get("club_id")
+        if cid is not None and cid not in club_ids:
+            club_ids.append(cid)
+    hours_by_club: dict[Any, Any] = {}
+    for cid in club_ids[:max_clubs]:
+        try:
+            settings = await client.async_booking_settings(cid)
+        except Exception:  # noqa: BLE001
+            continue
+        hours = cancelation_hours(settings)
+        if hours is not None:
+            hours_by_club[cid] = hours
+    for o in options:
+        hours = hours_by_club.get(o.get("club_id"))
+        if hours is None:
+            continue
+        o["cancelation_hours"] = hours
+        deadline = cancel_by_time(date, o.get("time"), hours)
+        if deadline is not None:
+            o["cancel_by"] = deadline.strftime("%Y-%m-%d %H:%M")
+    for e in clubs_found:
+        hours = hours_by_club.get(e.get("club_id"))
+        if hours is not None:
+            e["cancelation_hours"] = hours
+
+
 async def search_known_clubs(
     client: LazuzClient,
     club_ids: list[Any],
