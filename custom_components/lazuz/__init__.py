@@ -177,6 +177,20 @@ def _favorite_club_ids(coordinator: LazuzCoordinator) -> list[Any]:
     return ids
 
 
+def _club_price(club: dict[str, Any]) -> Any:
+    """Per-club price shown with availability.
+
+    The app reads it from the club object in the club-list response (native
+    field ``rentPrice``), not from the per-slot availability, which carries no
+    price. No extra request: it rides along with the club list we already fetch.
+    """
+    for key in ("rentPrice", "rent_price", "price", "fullPrice", "amount"):
+        val = club.get(key)
+        if val not in (None, ""):
+            return val
+    return None
+
+
 def _slot_field(slot: dict[str, Any]) -> Any:
     return (slot.get("time") or slot.get("from") or slot.get("start") or slot.get("hour")
             or slot.get("startTime") or slot.get("start_time"))
@@ -294,14 +308,16 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 cid = c.get("club_id") or c.get("clubId") or c.get("id") or c.get("_id")
                 name = c.get("name") or c.get("title") or c.get("clubName") or c.get("club_name")
                 dist = c.get("distance") or c.get("distanceKm") or c.get("dist") or c.get("km")
+                price = _club_price(c)
                 slots = _availability_times(c)
-                clubs_found.append({"club_id": cid, "name": name, "distance": dist, "slot_count": len(slots)})
+                clubs_found.append({"club_id": cid, "name": name, "distance": dist,
+                                    "price": price, "slot_count": len(slots)})
                 for slot in slots:
                     if _in_window(slot["time"]):
                         options.append({"club_id": cid, "club_name": name, "distance": dist,
                                         "court_type": court_type, "time": slot["time"],
                                         "court_id": slot["court_id"],
-                                        "duration": duration, "price": slot["price"]})
+                                        "duration": duration, "price": slot["price"] if slot["price"] not in (None, "") else price})
             # club-list lists nearby clubs but not their per-time availability
             # (like the app's search screen). To answer "what's free at <time>
             # near me", check only the NEAREST few clubs' availability — bounded
@@ -329,7 +345,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
                             options.append({"club_id": cid, "club_name": info["name"],
                                             "distance": info["distance"], "court_type": court_type,
                                             "time": slot["time"], "court_id": slot["court_id"],
-                                            "duration": duration, "price": slot["price"]})
+                                            "duration": duration,
+                                            "price": slot["price"] if slot["price"] not in (None, "") else info.get("price")})
         else:
             # A specific club, or the user's favorites.
             for cid in ([explicit_club] if explicit_club else favs) or []:
