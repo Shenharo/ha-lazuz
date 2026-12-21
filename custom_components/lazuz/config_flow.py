@@ -25,6 +25,7 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_LABEL,
     CONF_NAME,
+    CONF_NOTIFY_SERVICE,
     CONF_PHONE,
     CONF_REFRESH_TOKEN,
     CONF_USER,
@@ -160,7 +161,7 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class LazuzOptionsFlow(OptionsFlow):
-    """Options: per-account display label, and a preferred club id (door entities)."""
+    """Options: per-account label, preferred club id, and the confirmation notify service."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -168,10 +169,12 @@ class LazuzOptionsFlow(OptionsFlow):
         current_club = self.config_entry.options.get(CONF_CLUB_ID, "")
         current_label = (self.config_entry.options.get(CONF_LABEL)
                          or self.config_entry.data.get(CONF_LABEL) or "")
+        current_notify = self.config_entry.options.get(CONF_NOTIFY_SERVICE, "")
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({
                 vol.Optional(CONF_LABEL, default=current_label): str,
                 vol.Optional(CONF_CLUB_ID, default=current_club): str,
+                vol.Optional(CONF_NOTIFY_SERVICE, default=current_notify): str,
             }),
         )

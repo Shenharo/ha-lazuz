@@ -126,3 +126,85 @@ pay_reservation:
         who made the reservation). Omit when only one account is configured.
       required: false
       selector: {text: }
+query_reservations:
+  name: Reservations (all accounts)
+  description: >-
+    Return upcoming reservations merged across every configured account, each row
+    tagged with the owner's label so whose-is-whose is clear (read-only).
+  fields:
+    account:
+      name: Account
+      description: Limit to one account by first name / label. Omit for all accounts.
+      required: false
+      selector: {text: }
+    include_past:
+      name: Include past
+      description: Include reservations that have already started. Default false.
+      required: false
+      selector: {boolean: }
+request_book:
+  name: Request a booking (phone confirmation)
+  description: >-
+    Create a booking REQUEST. This books NOTHING by itself: it sends a push
+    notification to the account owner's phone, and the reservation is created only
+    if they tap Confirm, within a few minutes. Defaults to a dry run (no real
+    booking) until the create payload is verified against the app.
+  fields:
+    account:
+      name: Account
+      description: Which account to book as, by first name / label. Required when
+        more than one account is configured.
+      required: false
+      selector: {text: }
+    sport: {name: Sport, required: false, selector: {text: }}
+    club_id: {name: Club ID, required: true, selector: {text: }}
+    club_name: {name: Club name (for the message), required: false, selector: {text: }}
+    court_id: {name: Court ID, required: false, selector: {text: }}
+    court_type: {name: Court type id, required: false, selector: {text: }}
+    date: {name: Date (YYYY-MM-DD), required: true, selector: {text: }}
+    time: {name: Start time (HH:MM), required: true, selector: {text: }}
+    duration: {name: Duration (minutes), required: false, selector: {text: }}
+    price: {name: Price, required: false, selector: {text: }}
+    title: {name: Title, required: false, selector: {text: }}
+    dry_run:
+      name: Dry run
+      description: If true (default), a confirmed request creates NO reservation and
+        only reports what it would send. Set false only after the payload is verified.
+      required: false
+      selector: {boolean: }
+    notify_target:
+      name: Notify service
+      description: notify.* service to send the confirmation to (overrides the account's
+        configured notify service).
+      required: false
+      selector: {text: }
+request_cancel:
+  name: Request a cancellation (phone confirmation)
+  description: >-
+    Create a cancellation REQUEST. Cancels NOTHING by itself: it sends a push to
+    the account owner's phone, and the cancellation runs only if they tap Confirm.
+  fields:
+    account:
+      name: Account
+      description: Which account, by first name / label. Required when more than one
+        account is configured.
+      required: false
+      selector: {text: }
+    res_id: {name: Reservation ID, required: true, selector: {text: }}
+    dry_run:
+      name: Dry run
+      description: If true, a confirmed request cancels nothing (test only). Default false.
+      required: false
+      selector: {boolean: }
+    notify_target:
+      name: Notify service
+      description: notify.* service to send the confirmation to.
+      required: false
+      selector: {text: }
+confirm_request:
+  name: Confirm a pending request
+  description: >-
+    Execute a pending booking/cancellation request by id (for a dashboard Confirm
+    button). The usual path is tapping the phone notification; not for assistant use.
+  fields:
+    request_id: {name: Request ID, required: true, selector: {text: }}

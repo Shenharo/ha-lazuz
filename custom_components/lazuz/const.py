@@ -39,9 +39,20 @@ CONF_CLUB_ID = "club_id"              # optional preferred club (enables door en
 CONF_USER = "user"                    # the user object echoed back from sign-up
 CONF_NAME = "name"                    # the member's registered display name (required)
 CONF_LABEL = "label"                  # short display label per account (e.g. first name)
+CONF_NOTIFY_SERVICE = "notify_service"  # notify.* service to ping for confirmations
 
 # transient config-flow keys
 CONF_CODE = "code"
+
+# --- confirmation-gated actions (booking / cancelling) ----------------------
+# A booking or cancellation request fires an actionable push notification and is
+# executed ONLY by the user's tap on it, and only within this window. Booking
+# and cancelling move money / are hard to undo, so neither is ever done by a
+# bare service call or by the assistant — the phone tap is the single gate.
+REQUEST_TTL = timedelta(minutes=5)
+EVENT_MOBILE_APP_NOTIFICATION_ACTION = "mobile_app_notification_action"
+ACTION_CONFIRM = "LAZUZ_CONFIRM"
+ACTION_DISMISS = "LAZUZ_DISMISS"
 
 # --- polling ----------------------------------------------------------------
 # The app does NO periodic background polling — it fetches on demand when the

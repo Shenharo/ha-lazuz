@@ -162,3 +162,38 @@ async def test_refresh_401_raises():
     c = LazuzClient(sess, "https://x", refresh_token="R")
     with pytest.raises(LazuzAuthError):
         await c.async_refresh_token()
+
+
+@pytest.mark.asyncio
+async def test_create_reservation_posts_to_new_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"created": true}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    payload = {"club_id": "5", "start_time": "20:00"}
+    assert await c.async_create_reservation(payload) == {"created": True}
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "POST"
+    assert args[1].endswith("/users/reservations/new")
+    assert kwargs["json"] == payload
+    assert kwargs["headers"]["Authorization"] == "Bearer AT"
+
+
+@pytest.mark.asyncio
+async def test_create_reservation_5xx_raises():
+    sess = _session_returning(_FakeResp(500, '{"error":"server"}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    with pytest.raises(LazuzApiError) as e:
+        await c.async_create_reservation({"club_id": "5"})
+    assert e.value.status == 500
+
+
+@pytest.mark.asyncio
+async def test_cancel_reservation_patches_cancel_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"ok":1}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_cancel_reservation("R9")
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "PATCH"
+    assert args[1].endswith("/users/reservations/cancel")
+    assert kwargs["json"] == {"res_id": "R9"}

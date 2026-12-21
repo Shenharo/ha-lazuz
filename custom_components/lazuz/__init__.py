@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import voluptuous as vol
@@ -15,18 +16,22 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import LazuzClient
+from ._parse import as_list, reservation_start, reservation_title
+from .booking import get_manager
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_BASE_URL,
     CONF_DEVICE_ID,
     CONF_LABEL,
     CONF_NAME,
+    CONF_NOTIFY_SERVICE,
     CONF_PHONE,
     CONF_REFRESH_TOKEN,
     DEFAULT_BASE,
     DOMAIN,
 )
 from .coordinator import LazuzCoordinator
+from .entity import account_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> boo
     entry.runtime_data = LazuzRuntimeData(client=client, coordinator=coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    get_manager(hass).async_setup()
     _async_register_services(hass)
     return True
 
@@ -78,10 +84,15 @@ async def _async_reload(hass: HomeAssistant, entry: LazuzConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not hass.config_entries.async_loaded_entries(DOMAIN):
-        for svc in ("find_court", "query_availability", "cancel_reservation",
-                    "open_door", "get_charging_url", "pay_reservation"):
+        for svc in ("find_court", "query_availability", "query_reservations",
+                    "cancel_reservation", "open_door", "get_charging_url",
+                    "pay_reservation", "request_book", "request_cancel",
+                    "confirm_request"):
             if hass.services.has_service(DOMAIN, svc):
                 hass.services.async_remove(DOMAIN, svc)
+        mgr = hass.data.get(DOMAIN, {}).pop("booking", None)
+        if mgr is not None:
+            mgr.async_unload()
     return unloaded
 
 
@@ -90,14 +101,28 @@ def _loaded_entries(hass: HomeAssistant) -> list[LazuzConfigEntry]:
             if getattr(e, "runtime_data", None)]
 
 
-def _resolve_runtime(hass: HomeAssistant, account: str | None = None) -> LazuzRuntimeData:
+def _account_labels(entries: list[LazuzConfigEntry]) -> str:
+    """Human list of configured account labels, for 'which account?' errors."""
+    names = [account_label(e) or e.title or e.entry_id for e in entries]
+    return ", ".join(n for n in names if n)
+
+
+def _resolve_entry(
+    hass: HomeAssistant, account: str | None = None, *, require_explicit: bool = False
+) -> LazuzConfigEntry:
     """Pick which account an account-specific action runs as.
 
     Availability is public, so searching does not use this. Booking, cancelling,
-    paying and door access do: they act on one person's account. ``account`` may
-    be a label, first name, phone (or its last digits), entry title or entry id;
-    with none given, the first loaded account is used (fine while only one
-    exists).
+    paying and door access do: each acts on one person's account and MUST run
+    against only that account's token — never silently fall back to another
+    person's. ``account`` may be a label, first name, phone (or its last digits),
+    entry title or entry id.
+
+    With ``require_explicit`` (every account-specific action), when more than one
+    account is configured an ``account`` MUST be given: there is no default, so
+    one person can never book, cancel or pay as another by omission. The matched
+    entry is the ONLY token used downstream, so a cross-account action is
+    impossible without naming — and misnaming — the other account on purpose.
     """
     entries = _loaded_entries(hass)
     if not entries:
@@ -110,16 +135,66 @@ def _resolve_runtime(hass: HomeAssistant, account: str | None = None) -> LazuzRu
             first = name.split()[0] if name else ""
             phone = str(e.data.get(CONF_PHONE) or "")
             title = (e.title or "").lower()
-            if acc in {label, name, first, e.entry_id.lower(), title} and acc:
-                return e.runtime_data
+            if acc and acc in {label, name, first, e.entry_id.lower(), title}:
+                return e
             if phone and acc and phone.endswith(acc):
-                return e.runtime_data
-        raise HomeAssistantError(f"No Lazuz account matches '{account}'")
-    return entries[0].runtime_data
+                return e
+        raise HomeAssistantError(
+            f"No Lazuz account matches '{account}'. Configured: {_account_labels(entries)}"
+        )
+    if require_explicit and len(entries) > 1:
+        raise HomeAssistantError(
+            "More than one Lazuz account is configured, so this action needs an "
+            f"explicit 'account' (one of: {_account_labels(entries)}). Refusing to "
+            "guess whose account to act on."
+        )
+    return entries[0]
+
+
+def _resolve_runtime(
+    hass: HomeAssistant, account: str | None = None, *, require_explicit: bool = False
+) -> LazuzRuntimeData:
+    """As ``_resolve_entry``, returning the matched account's runtime data."""
+    return _resolve_entry(hass, account, require_explicit=require_explicit).runtime_data
 
 
 def _first_runtime(hass: HomeAssistant) -> LazuzRuntimeData:
+    """Any account's runtime, for PUBLIC availability lookups only.
+
+    Court availability is identical whoever asks (verified: the endpoints carry
+    no per-user filter), so a search may use any loaded token. Never use this for
+    an account-specific action — those go through ``require_explicit``.
+    """
     return _resolve_runtime(hass)
+
+
+def _collect_reservations(
+    entries: list[LazuzConfigEntry], now: datetime, include_past: bool = False
+) -> list[dict[str, Any]]:
+    """Merge reservations from several accounts, each row tagged by its owner.
+
+    Both household members see both accounts' bookings (Omer's choice), so the
+    owner must be unambiguous: every row carries ``account`` (the owner's label).
+    Each account's own token already fetched its own list — this only merges.
+    """
+    rows: list[dict[str, Any]] = []
+    for e in entries:
+        label = account_label(e) or e.title
+        for r in as_list(e.runtime_data.coordinator.data.get("reservations")):
+            start = reservation_start(r)
+            if start is not None and start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if not include_past and (start is None or start < now):
+                continue
+            rows.append({
+                "account": label,
+                "account_entry_id": e.entry_id,
+                "title": reservation_title(r),
+                "start": start.isoformat() if start else None,
+                "raw": r,
+            })
+    rows.sort(key=lambda x: x["start"] or "")
+    return rows
 
 
 def _as_list(payload: Any) -> list[dict[str, Any]]:
@@ -387,21 +462,88 @@ def _async_register_services(hass: HomeAssistant) -> None:
         return {"slots": slots}
 
     async def _cancel_reservation(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"))
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
         await rt.client.async_cancel_reservation(call.data["res_id"])
 
     async def _open_door(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"))
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
         await rt.client.async_open_door(call.data["club_id"], call.data.get("res_id"))
 
     async def _get_charging_url(call: ServiceCall) -> ServiceResponse:
-        rt = _resolve_runtime(hass, call.data.get("account"))
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
         url = await rt.client.async_get_charging_url(call.data.get("club_id", "15"))
         return {"result": url}
 
     async def _pay_reservation(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"))
+        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
         await rt.client.async_pay_reservation(call.data["res_id"], call.data.get("ticket_credit"))
+
+    async def _query_reservations(call: ServiceCall) -> ServiceResponse:
+        """All upcoming reservations across every account, each tagged by owner.
+
+        Both household members see both accounts' bookings (Omer's choice), so
+        each row carries ``account`` = the owner's label, making whose-is-whose
+        unambiguous. Each account's own token already fetched its own list; this
+        only merges them for display.
+        """
+        include_past = bool(call.data.get("include_past", False))
+        wanted = call.data.get("account")
+        entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
+        rows = _collect_reservations(entries, datetime.now(timezone.utc), include_past)
+        return {"count": len(rows), "reservations": rows}
+
+    async def _request_book(call: ServiceCall) -> ServiceResponse:
+        """Create a booking REQUEST — pushes a confirm notification, books nothing.
+
+        The reservation is created only if the account owner taps "Confirm" on the
+        phone, within a few minutes. Defaults to a dry run until the create payload
+        is verified against the app (see booking.build_reservation_payload).
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        sport = call.data.get("sport") or "מגרש"
+        club = call.data.get("club_name") or call.data.get("club_id")
+        date = call.data["date"]
+        tstart = call.data["time"]
+        summary = f"להזמין {sport} ב-{club}, {date} בשעה {tstart}? (חשבון: {label})"
+        params = {
+            "club_id": call.data.get("club_id"),
+            "court_id": call.data.get("court_id"),
+            "court_type": call.data.get("court_type"),
+            "date": date,
+            "start_time": tstart,
+            "duration": call.data.get("duration", 60),
+            "price": call.data.get("price"),
+            "title": call.data.get("title", ""),
+        }
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="book", entry_id=entry.entry_id, params=params, summary=summary,
+            dry_run=bool(call.data.get("dry_run", True)), notify_service=notify_service,
+        )
+
+    async def _request_cancel(call: ServiceCall) -> ServiceResponse:
+        """Create a cancellation REQUEST — pushes a confirm notification, cancels nothing.
+
+        The cancellation runs only if the account owner taps "Confirm".
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        summary = f"לבטל הזמנה? (חשבון: {label})"
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="cancel", entry_id=entry.entry_id,
+            params={"res_id": call.data["res_id"]}, summary=summary,
+            dry_run=bool(call.data.get("dry_run", False)), notify_service=notify_service,
+        )
+
+    async def _confirm_request(call: ServiceCall) -> ServiceResponse:
+        """Execute a pending request by id (for a dashboard confirm button).
+
+        Not exposed to the assistant; the normal path is the phone-tap action.
+        """
+        result = await get_manager(hass).async_confirm(call.data["request_id"])
+        return {"result": result}
 
     reg = hass.services.async_register
     reg(DOMAIN, "find_court", _find_court, schema=vol.Schema({
@@ -430,3 +572,30 @@ def _async_register_services(hass: HomeAssistant) -> None:
     reg(DOMAIN, "pay_reservation", _pay_reservation,
         schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("ticket_credit"): cv.string,
                            vol.Optional("account"): cv.string}))
+    reg(DOMAIN, "query_reservations", _query_reservations, schema=vol.Schema({
+        vol.Optional("account"): cv.string, vol.Optional("include_past"): cv.boolean,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "request_book", _request_book, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Optional("sport"): cv.string,
+        vol.Required("club_id"): cv.string,
+        vol.Optional("club_name"): cv.string,
+        vol.Optional("court_id"): cv.string,
+        vol.Optional("court_type"): cv.string,
+        vol.Required("date"): cv.string,
+        vol.Required("time"): cv.string,
+        vol.Optional("duration"): cv.string,
+        vol.Optional("price"): cv.string,
+        vol.Optional("title"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "request_cancel", _request_cancel, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Required("res_id"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "confirm_request", _confirm_request, schema=vol.Schema({
+        vol.Required("request_id"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
