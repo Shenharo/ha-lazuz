@@ -388,8 +388,13 @@ class LazuzClient:
     async def async_booking_settings(self, club_id: Any) -> Any:
         return await self._request("GET", "/client-app/clubs/booking/settings/", params={"club_id": club_id})
 
-    async def async_court_types(self) -> Any:
-        return await self._request("GET", "/client-app/court-type")
+    async def async_court_types(self, category: Any = None) -> Any:
+        """GET /client-app/court-type — the catalog is per sport category.
+
+        The server defaults to category 1 (tennis) when none is given, so pass a
+        category id to get another sport's court types (e.g. padel).
+        """
+        return await self._request("GET", "/client-app/court-type", params={"category": category})
 
     async def async_categories(self) -> Any:
         return await self._request("GET", "/client-app/category")

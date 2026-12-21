@@ -59,6 +59,15 @@ find_court:
       required: false
       example: 34.8045
       selector: {number: {mode: box, step: 0.0001, min: -180, max: 180}}
+    check_nearest:
+      name: Check nearest clubs
+      description: >-
+        For a location search, how many of the NEAREST clubs to also check for
+        actual available times (0 = list clubs only). Bounded, like tapping the
+        closest clubs in the app. Default 3, max 8.
+      required: false
+      example: 3
+      selector: {number: {mode: box, min: 0, max: 8}}
 query_availability:
   name: Query availability (one club)
   description: Return available slots for a single club on a date (read-only).

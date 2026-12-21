@@ -36,6 +36,48 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def club_id(self) -> Any:
         return self.entry.options.get(CONF_CLUB_ID) or self.entry.data.get(CONF_CLUB_ID)
 
+    async def _build_court_catalog(self) -> list[dict[str, Any]]:
+        """Fetch the court-type catalog across ALL sport categories, once.
+
+        /client-app/court-type is per-category and defaults to category 1
+        (tennis), so a single call misses padel and other sports. We list the
+        categories and pull each one's court types, tagging every entry with its
+        category so a sport name like 'padel'/'פאדל' resolves to both its
+        court_type id and its category. Fetched once at setup and cached.
+        """
+        def _rows(payload: Any) -> list[dict[str, Any]]:
+            if isinstance(payload, list):
+                return [x for x in payload if isinstance(x, dict)]
+            if isinstance(payload, dict):
+                for key in ("data", "items", "result", "results"):
+                    if isinstance(payload.get(key), list):
+                        return [x for x in payload[key] if isinstance(x, dict)]
+            return []
+
+        categories: list[Any] = []
+        try:
+            for c in _rows(await self.client.async_categories()):
+                cid = c.get("id", c.get("category", c.get("_id")))
+                if cid is not None:
+                    categories.append(cid)
+        except LazuzApiError as err:
+            _LOGGER.debug("category list fetch failed: %s", err)
+        if not categories:
+            categories = [1, 2]  # fallback: tennis, padel
+
+        catalog: list[dict[str, Any]] = []
+        for cat in categories:
+            try:
+                rows = _rows(await self.client.async_court_types(category=cat))
+            except LazuzApiError as err:
+                _LOGGER.debug("court-type fetch for category %s failed: %s", cat, err)
+                continue
+            for entry in rows:
+                tagged = dict(entry)
+                tagged.setdefault("category", cat)
+                catalog.append(tagged)
+        return catalog
+
     async def _async_update_data(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         start = (now - timedelta(days=RESERVATION_LOOKBACK_DAYS)).date().isoformat()
@@ -61,10 +103,7 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"fetch failed: {err}") from err
 
         if self._court_types is None:
-            try:
-                self._court_types = await self.client.async_court_types()
-            except LazuzApiError as err:
-                _LOGGER.debug("court-type catalog fetch failed: %s", err)
+            self._court_types = await self._build_court_catalog()
         data["court_types"] = self._court_types or []
 
         if self.club_id:
