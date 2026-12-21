@@ -6,11 +6,14 @@ small and testable on its own.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .api import LazuzClient
 from ._parse import cancel_by_time, cancelation_hours, pick_list
 from .coordinator import LazuzCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 # Club/favorite payloads wrap their list under different keys than reservations
 # do, so they carry their own key set; the unwrap logic itself is pick_list.
@@ -316,11 +319,20 @@ async def enrich_cancellation(
             club_ids.append(cid)
     hours_by_club: dict[Any, Any] = {}
     for cid in club_ids[:max_clubs]:
+        settings: Any = None
+        club: Any = None
         try:
             settings = await client.async_club_settings(cid)
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("club-settings %s failed: %s", cid, err)
+        try:
+            club = await client.async_club_info(cid)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("club detail %s failed: %s", cid, err)
+        _LOGGER.debug("CANCEL-PROBE club %s settings=%s club=%s", cid, settings, club)
         hours = cancelation_hours(settings)
+        if hours is None:
+            hours = cancelation_hours(club)
         if hours is not None:
             hours_by_club[cid] = hours
     for o in options:
