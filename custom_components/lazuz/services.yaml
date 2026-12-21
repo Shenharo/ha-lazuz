@@ -3,8 +3,9 @@ find_court:
   description: >-
     Find available court/booking slots across the user's Lazuz clubs. Designed for
     natural-language use: given a sport and a day (and optionally a time window),
-    it searches the user's favorite clubs (or a specific club) and returns a
-    structured list of available options the assistant can present or act on.
+    it searches by location (lat/lng, defaulting to Home Assistant's home), a
+    specific club, or the user's favorites, and returns a structured list of
+    available options the assistant can present or act on.
   fields:
     sport:
       name: Sport
@@ -46,6 +47,18 @@ find_court:
         favorite clubs automatically.
       required: false
       selector: {text: }
+    lat:
+      name: Latitude
+      description: Latitude to search near. Omit to use Home Assistant's home location.
+      required: false
+      example: 32.0219
+      selector: {number: {mode: box, step: 0.0001, min: -90, max: 90}}
+    lng:
+      name: Longitude
+      description: Longitude to search near. Omit to use Home Assistant's home location.
+      required: false
+      example: 34.8045
+      selector: {number: {mode: box, step: 0.0001, min: -180, max: 180}}
 query_availability:
   name: Query availability (one club)
   description: Return available slots for a single club on a date (read-only).

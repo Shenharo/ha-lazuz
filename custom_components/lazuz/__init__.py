@@ -121,6 +121,34 @@ def _favorite_club_ids(coordinator: LazuzCoordinator) -> list[Any]:
     return ids
 
 
+def _slot_time(slot: dict[str, Any]) -> Any:
+    return (slot.get("time") or slot.get("from") or slot.get("start") or slot.get("hour")
+            or slot.get("startTime") or slot.get("start_time"))
+
+
+def _club_slots(club: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pull embedded availability out of a club-list entry (the app's one-call shape).
+
+    The server's /client-app/club-list/ returns nearby clubs already carrying
+    their available slots, so one request covers the search. Clubs vary in how
+    they nest this, so try the common containers, including per-court nesting.
+    """
+    out: list[dict[str, Any]] = []
+    for key in ("slots", "availableSlots", "available", "availble",
+                "availability", "times", "hours", "courtSlots"):
+        val = club.get(key)
+        if isinstance(val, list):
+            out.extend(x for x in val if isinstance(x, dict))
+    for key in ("courts", "courtTypes", "courtsSlots"):
+        if isinstance(club.get(key), list):
+            for court in (x for x in club[key] if isinstance(x, dict)):
+                for sk in ("slots", "availableSlots", "available", "availble", "times", "hours"):
+                    v = court.get(sk)
+                    if isinstance(v, list):
+                        out.extend(x for x in v if isinstance(x, dict))
+    return out
+
+
 def _async_register_services(hass: HomeAssistant) -> None:
     if hass.services.has_service(DOMAIN, "find_court"):
         return
@@ -134,35 +162,84 @@ def _async_register_services(hass: HomeAssistant) -> None:
         time_from = call.data.get("time_from")
         time_to = call.data.get("time_to")
         court_type = _resolve_court_type(coordinator, sport)
-        club_ids = [call.data["club_id"]] if call.data.get("club_id") else _favorite_club_ids(coordinator)
-
-        options: list[dict[str, Any]] = []
         errors: list[str] = []
-        for cid in club_ids or []:
+        clubs_found: list[dict[str, Any]] = []
+        options: list[dict[str, Any]] = []
+
+        def _in_window(t: Any) -> bool:
+            if not isinstance(t, str):
+                return True
+            if time_from and t < time_from:
+                return False
+            if time_to and t > time_to:
+                return False
+            return True
+
+        lat = call.data.get("lat")
+        lng = call.data.get("lng")
+        explicit_club = call.data.get("club_id")
+        favs = [] if explicit_club else _favorite_club_ids(coordinator)
+        # "find me a court near me": default to HA's own home location.
+        if not explicit_club and not favs and (lat is None or lng is None):
+            lat = hass.config.latitude if lat is None else lat
+            lng = hass.config.longitude if lng is None else lng
+
+        if lat is not None and lng is not None and not explicit_club:
+            # The app's single call: club-list returns nearby clubs WITH their
+            # availability, so one request covers the whole search (no per-club loop).
             try:
-                slots = await client.async_available_slots(cid, date, duration, court_type, from_time=time_from)
+                clubs = await client.async_clubs_near(str(lat), str(lng), court_type, date, duration)
             except Exception as err:  # noqa: BLE001
-                errors.append(f"club {cid}: {err}")
-                continue
-            for slot in _as_list(slots) or (slots if isinstance(slots, list) else []):
-                t = slot.get("time") or slot.get("from") or slot.get("start") or slot.get("hour")
-                if time_from and isinstance(t, str) and t < time_from:
+                clubs = None
+                errors.append(f"club search: {err}")
+            for c in _as_list(clubs):
+                cid = c.get("club_id") or c.get("clubId") or c.get("id") or c.get("_id")
+                name = c.get("name") or c.get("title") or c.get("clubName") or c.get("club_name")
+                dist = c.get("distance") or c.get("distanceKm") or c.get("dist") or c.get("km")
+                slots = _club_slots(c)
+                clubs_found.append({"club_id": cid, "name": name, "distance": dist, "slot_count": len(slots)})
+                for slot in slots:
+                    t = _slot_time(slot)
+                    if _in_window(t):
+                        options.append({"club_id": cid, "club_name": name, "distance": dist,
+                                        "court_type": court_type, "time": t,
+                                        "duration": duration, "price": slot.get("price")})
+            # Fallback only if club-list carried no embedded availability: ask the
+            # nearest three clubs directly.
+            if clubs_found and not options and not errors:
+                for info in clubs_found[:3]:
+                    cid = info["club_id"]
+                    try:
+                        slots = await client.async_available_slots(cid, date, duration, court_type, from_time=time_from)
+                    except Exception as err:  # noqa: BLE001
+                        errors.append(f"club {cid}: {err}")
+                        continue
+                    for slot in _as_list(slots):
+                        t = _slot_time(slot)
+                        if _in_window(t):
+                            options.append({"club_id": cid, "club_name": info["name"],
+                                            "distance": info["distance"], "court_type": court_type,
+                                            "time": t, "duration": duration, "price": slot.get("price")})
+        else:
+            # A specific club, or the user's favorites.
+            for cid in ([explicit_club] if explicit_club else favs) or []:
+                try:
+                    slots = await client.async_available_slots(cid, date, duration, court_type, from_time=time_from)
+                except Exception as err:  # noqa: BLE001
+                    errors.append(f"club {cid}: {err}")
                     continue
-                if time_to and isinstance(t, str) and t > time_to:
-                    continue
-                options.append({
-                    "club_id": cid,
-                    "court_type": court_type,
-                    "time": t,
-                    "duration": duration,
-                    "price": slot.get("price"),
-                    "raw": slot,
-                })
+                for slot in _as_list(slots):
+                    t = _slot_time(slot)
+                    if _in_window(t):
+                        options.append({"club_id": cid, "court_type": court_type, "time": t,
+                                        "duration": duration, "price": slot.get("price")})
+
         return {
             "query": {"sport": sport, "court_type": court_type, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
-                      "clubs_searched": club_ids},
+                      "lat": lat, "lng": lng},
             "count": len(options),
+            "clubs_found": clubs_found,
             "options": options,
             "errors": errors,
         }
@@ -196,6 +273,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("time_to"): cv.string,
         vol.Optional("duration"): cv.string,
         vol.Optional("club_id"): cv.string,
+        vol.Optional("lat"): vol.Coerce(float),
+        vol.Optional("lng"): vol.Coerce(float),
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "query_availability", _query_availability, schema=vol.Schema({
         vol.Required("club_id"): cv.string, vol.Required("date"): cv.string,
