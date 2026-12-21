@@ -132,6 +132,20 @@ def _as_list(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+# The server's court-type catalog is in Hebrew. Let an assistant (which often
+# speaks English) resolve common sports by English name too; an alias not in the
+# catalog simply falls through to the raw value, so extras are harmless.
+_SPORT_ALIASES = {
+    "tennis": "טניס",
+    "padel": "פאדל",
+    "paddle": "פאדל",
+    "pickleball": "פיקלבול",
+    "squash": "סקווש",
+    "basketball": "כדורסל",
+    "badminton": "בדמינטון",
+}
+
+
 def _resolve_court_type(coordinator: LazuzCoordinator, sport: str | None) -> tuple[Any, Any]:
     """Map a sport name (e.g. 'tennis'/'טניס'/'padel'/'פאדל') to (court_type, category).
 
@@ -142,10 +156,14 @@ def _resolve_court_type(coordinator: LazuzCoordinator, sport: str | None) -> tup
     if not sport:
         return None, None
     sport_l = sport.strip().lower()
+    candidates = {sport_l}
+    alias = _SPORT_ALIASES.get(sport_l)
+    if alias:
+        candidates.add(alias.strip().lower())
     for ct in _as_list(coordinator.data.get("court_types")):
         for key in ("title", "name", "title_en", "title_he", "en", "he", "typeName"):
             val = ct.get(key)
-            if isinstance(val, str) and val.strip().lower() == sport_l:
+            if isinstance(val, str) and val.strip().lower() in candidates:
                 return ct.get("id", ct.get("court_type", ct.get("_id"))), ct.get("category")
     return sport, None  # pass through; server may accept the raw value
 
