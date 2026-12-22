@@ -72,13 +72,13 @@ find_court:
       description: Latitude to search near. Omit to use Home Assistant's home location.
       required: false
       example: 32.0853
-      selector: {number: {mode: box, step: 0.0001, min: -90, max: 90}}
+      selector: {number: {mode: box, step: any, min: -90, max: 90}}
     lng:
       name: Longitude
       description: Longitude to search near. Omit to use Home Assistant's home location.
       required: false
       example: 34.7818
-      selector: {number: {mode: box, step: 0.0001, min: -180, max: 180}}
+      selector: {number: {mode: box, step: any, min: -180, max: 180}}
     check_nearest:
       name: Check nearest clubs
       description: >-
