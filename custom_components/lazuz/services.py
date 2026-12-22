@@ -18,6 +18,7 @@ from ._resolve import (
     _reservation_deadline,
     _resolve_entry,
     _resolve_runtime,
+    collect_wallets,
 )
 from ._search import (
     _dedup_options,
@@ -35,7 +36,7 @@ from .entity import account_label
 SERVICES = (
     "find_court", "query_availability", "query_reservations", "cancel_reservation",
     "open_door", "get_charging_url", "pay_reservation", "request_book",
-    "request_cancel", "confirm_request",
+    "request_cancel", "confirm_request", "get_wallets",
 )
 
 
@@ -151,6 +152,18 @@ def async_register_services(hass: HomeAssistant) -> None:
         rows = _collect_reservations(entries, datetime.now(timezone.utc), include_past)
         return cast("ServiceResponse", {"count": len(rows), "reservations": rows})
 
+    async def _get_wallets(call: ServiceCall) -> ServiceResponse:
+        """Each account's Lazuz wallet balances, per club, tagged by owner (read-only).
+
+        Fetched on demand only — one GET /users/wallet per account, like the app's
+        wallet screen — with no background polling. Each account is read with its
+        own token; both members see both accounts' balances (Omer's choice), so
+        every row is labelled by owner.
+        """
+        wanted = call.data.get("account")
+        entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
+        return cast("ServiceResponse", await collect_wallets(entries))
+
     async def _request_book(call: ServiceCall) -> ServiceResponse:
         """Create a booking REQUEST — pushes a confirm notification, books nothing.
 
@@ -260,6 +273,9 @@ def async_register_services(hass: HomeAssistant) -> None:
                            vol.Optional("account"): cv.string}))
     reg(DOMAIN, "query_reservations", _query_reservations, schema=vol.Schema({
         vol.Optional("account"): cv.string, vol.Optional("include_past"): cv.boolean,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "get_wallets", _get_wallets, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "request_book", _request_book, schema=vol.Schema({
         vol.Optional("account"): cv.string,

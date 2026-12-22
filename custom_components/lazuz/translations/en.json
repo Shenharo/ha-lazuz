@@ -198,6 +198,16 @@
         }
       }
     },
+    "get_wallets": {
+      "name": "Wallet balances (all accounts)",
+      "description": "Each account's Lazuz wallet balances, one row per club, tagged with the owner. On demand only, like the app's wallet screen.",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "Limit to one account; omit for all."
+        }
+      }
+    },
     "request_book": {
       "name": "Request a booking",
       "description": "Send a phone confirmation; books only if the owner taps Confirm. Dry run by default.",

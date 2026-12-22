@@ -110,3 +110,54 @@ def cancel_by_time(date: Any, time_hhmm: Any, hours: Any) -> datetime | None:
     if base is None:
         return None
     return base - timedelta(hours=h)
+
+
+# ---- wallet balances (GET /users/wallet) ----------------------------------
+# The app's WalletService.getWallets returns per-club wallets, each a monetary
+# balance (WalletModel: id, club_id, name, name_english, balance, ...). Lazuz
+# list payloads wrap under "results"; we unwrap defensively and keep the raw row
+# so the exact live shape is never guessed away.
+_WALLET_LIST_KEYS = ("wallets", "results", "data", "items", "result")
+_WALLET_ID_KEYS = ("id", "wallet_id", "walletId", "_id")
+_WALLET_CLUB_KEYS = ("club_id", "clubId")
+_WALLET_NAME_KEYS = ("name", "name_english", "club_name", "clubName")
+_WALLET_BALANCE_KEYS = ("balance", "amount", "wallet_amount", "walletAmount", "total")
+
+
+def to_number(value: Any) -> float | None:
+    """Best-effort numeric coercion for a balance-like field (None if not numeric)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        s = value.strip().replace(",", "")
+        if not s:
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            return None
+    return None
+
+
+def parse_wallets(payload: Any) -> list[dict[str, Any]]:
+    """Normalize a /users/wallet payload into per-wallet rows.
+
+    Each row carries wallet_id, club_id, club_name and a numeric balance, plus the
+    raw entry (so the dashboard can read any field the live shape turns out to
+    have). A zero balance is preserved; a missing balance stays None rather than
+    being shown as 0.
+    """
+    rows: list[dict[str, Any]] = []
+    for w in pick_list(payload, _WALLET_LIST_KEYS):
+        rows.append(
+            {
+                "wallet_id": _first(w, _WALLET_ID_KEYS),
+                "club_id": _first(w, _WALLET_CLUB_KEYS),
+                "club_name": _first(w, _WALLET_NAME_KEYS),
+                "balance": to_number(_first(w, _WALLET_BALANCE_KEYS)),
+                "raw": w,
+            }
+        )
+    return rows

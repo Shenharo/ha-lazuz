@@ -13,10 +13,12 @@ from homeassistant.exceptions import HomeAssistantError
 
 from ._parse import (
     as_list,
+    parse_wallets,
     reservation_cancel_until,
     reservation_start,
     reservation_title,
 )
+from .api import LazuzError
 from .const import CONF_LABEL, CONF_NAME, CONF_PHONE, DOMAIN
 from .entity import account_label
 from .models import LazuzConfigEntry, LazuzRuntimeData
@@ -148,3 +150,28 @@ def _collect_reservations(
             })
     rows.sort(key=lambda x: x["start"] or "")
     return rows
+
+
+async def collect_wallets(entries: list[LazuzConfigEntry]) -> dict[str, Any]:
+    """Fetch each account's wallet balances live and merge, tagged by owner.
+
+    One GET /users/wallet per account, on demand (never polled), each against
+    that account's OWN token — the same cross-account isolation as every other
+    account read: one person's token never reads another's wallet. Both members
+    see both accounts' balances (Omer's choice), so every row carries ``account``
+    (the owner's label). A per-account failure is reported in ``errors`` and
+    never aborts the others.
+    """
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for e in entries:
+        label = account_label(e) or e.title
+        try:
+            data = await e.runtime_data.client.async_get_wallets()
+        except LazuzError as err:
+            errors.append(f"{label}: {err}")
+            continue
+        for wallet in parse_wallets(data):
+            rows.append({"account": label, "account_entry_id": e.entry_id, **wallet})
+    rows.sort(key=lambda x: (str(x.get("account") or ""), str(x.get("club_name") or "")))
+    return {"count": len(rows), "wallets": rows, "errors": errors}

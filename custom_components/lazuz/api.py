@@ -490,6 +490,17 @@ class LazuzClient:
     async def async_get_payment_methods(self) -> Any:
         return await self._request("GET", "/users/payment-methods/")
 
+    async def async_get_wallets(self) -> Any:
+        """GET /users/wallet — the user's wallet balances (read-only).
+
+        Mirrors the app's WalletService.getWallets, which the Wallet screen calls
+        on demand (never polled in the background). Each entry is a per-club
+        wallet with a monetary balance; the app's WalletModel carries id, club_id,
+        name, name_english and balance. The response shape is unwrapped
+        defensively by _parse.parse_wallets and verified against live data.
+        """
+        return await self._request("GET", "/users/wallet")
+
     async def async_get_lang(self) -> Any:
         return await self._request("GET", "/users/settings/lang/")
 

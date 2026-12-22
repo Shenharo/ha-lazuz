@@ -169,3 +169,71 @@ def test_reservation_deadline_lookup_by_id():
     ])
     assert _reservation_deadline(a, "42") == when          # string id matches int id
     assert _reservation_deadline(a, "999") is None          # unknown reservation
+
+
+# ---- wallet balance merge (collect_wallets) ------------------------------
+import pytest  # noqa: E402
+
+from custom_components.lazuz._resolve import collect_wallets  # noqa: E402
+from custom_components.lazuz.api import LazuzApiError  # noqa: E402
+
+
+class _WalletClient:
+    """Fakes the one call collect_wallets makes per account: async_get_wallets."""
+
+    def __init__(self, result=None, *, error=None):
+        self._result = result
+        self._error = error
+        self.calls = 0
+
+    async def async_get_wallets(self):
+        self.calls += 1
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def _wallet_entry(entry_id, *, name="", label="", client=None):
+    data = {CONF_NAME: name, CONF_LABEL: label, CONF_PHONE: ""}
+    return SimpleNamespace(
+        entry_id=entry_id,
+        title=f"Lazuz ({label or name})",
+        data=data,
+        options={},
+        runtime_data=SimpleNamespace(client=client, coordinator=SimpleNamespace(data={})),
+    )
+
+
+@pytest.mark.asyncio
+async def test_collect_wallets_merges_and_labels_by_owner():
+    a = _wallet_entry("E1", name="Alpha One", label="alpha",
+                      client=_WalletClient({"results": [{"id": 1, "club_id": 120, "name": "Club A", "balance": 80}]}))
+    b = _wallet_entry("E2", name="Beta Two", label="beta",
+                      client=_WalletClient({"results": [{"id": 2, "club_id": 97, "name": "Club B", "balance": "25.5"}]}))
+    out = await collect_wallets([a, b])
+    assert out["count"] == 2
+    assert out["errors"] == []
+    # each row carries the owner label; each account read with its own client
+    assert a.runtime_data.client.calls == 1 and b.runtime_data.client.calls == 1
+    by_account = {r["account"]: r for r in out["wallets"]}
+    assert by_account["alpha"]["club_id"] == 120 and by_account["alpha"]["balance"] == 80.0
+    assert by_account["beta"]["balance"] == 25.5
+    assert {"account", "account_entry_id", "wallet_id", "club_id", "club_name", "balance", "raw"} <= set(out["wallets"][0])
+
+
+@pytest.mark.asyncio
+async def test_collect_wallets_one_account_fails_others_survive():
+    a = _wallet_entry("E1", name="Alpha", label="alpha",
+                      client=_WalletClient({"results": [{"id": 1, "club_id": 5, "balance": 10}]}))
+    b = _wallet_entry("E2", name="Beta", label="beta",
+                      client=_WalletClient(error=LazuzApiError("boom", status=500)))
+    out = await collect_wallets([a, b])
+    assert out["count"] == 1                     # alpha still returned
+    assert out["wallets"][0]["account"] == "alpha"
+    assert len(out["errors"]) == 1 and "beta" in out["errors"][0]
+
+
+@pytest.mark.asyncio
+async def test_collect_wallets_empty_account_list():
+    out = await collect_wallets([])
+    assert out == {"count": 0, "wallets": [], "errors": []}

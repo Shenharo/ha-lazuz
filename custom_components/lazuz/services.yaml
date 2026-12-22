@@ -162,6 +162,19 @@ query_reservations:
       description: Include reservations that have already started. Default false.
       required: false
       selector: {boolean: }
+get_wallets:
+  name: Wallet balances (all accounts)
+  description: >-
+    Return each configured account's Lazuz wallet balances, one row per club,
+    tagged with the owner's label (read-only). Fetched on demand only — one
+    request per account, like the app's wallet screen — with no background
+    polling.
+  fields:
+    account:
+      name: Account
+      description: Limit to one account by first name / label. Omit for all accounts.
+      required: false
+      selector: {text: }
 request_book:
   name: Request a booking (phone confirmation)
   description: >-
