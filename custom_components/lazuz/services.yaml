@@ -177,6 +177,46 @@ get_wallets:
       description: Limit to one account by first name / label. Omit for all accounts.
       required: false
       selector: {text: }
+query_standby:
+  name: Standby (waiting-list) entries
+  description: >-
+    Return the account's waiting-list (standby) entries, read-only, fetched on
+    demand with no background polling. Standby is per-club, so this queries the
+    given club or the household's Azor clubs. Joining or leaving a list is a
+    separate request-only action, never done here.
+  fields:
+    account:
+      name: Account
+      description: Limit to one account by first name / label. Omit for all accounts.
+      required: false
+      selector: {text: }
+    club_id:
+      name: Club id
+      description: One club to query. Omit to query the household's Azor clubs.
+      required: false
+      selector: {text: }
+    from_date:
+      name: From date
+      description: Start of the window (YYYY-MM-DD). Defaults to today.
+      required: false
+      selector: {text: }
+    to_date:
+      name: To date
+      description: End of the window (YYYY-MM-DD). Defaults to 14 days out.
+      required: false
+      selector: {text: }
+query_split_payment:
+  name: Split-payment games
+  description: >-
+    Return upcoming reservations marked as split-payment, each with its players
+    and the time left to pay (read-only). Paying is never done here — it stays
+    the account owner's own action.
+  fields:
+    account:
+      name: Account
+      description: Limit to one account by first name / label. Omit for all accounts.
+      required: false
+      selector: {text: }
 request_book:
   name: Request a booking (phone confirmation)
   description: >-

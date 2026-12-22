@@ -43,14 +43,15 @@ def as_list(payload: Any) -> list[dict[str, Any]]:
     return pick_list(payload, _LIST_KEYS)
 
 
-def partner_rows(payload: Any) -> list[dict[str, Any]]:
-    """Reservation rows from the partner endpoint's response.
+def envelope_rows(payload: Any) -> list[dict[str, Any]]:
+    """Rows from a Lazuz ``client-app`` response.
 
-    That endpoint wraps its payload in the Lazuz envelope
-    ``{status, data, errorCode, message}``, where ``data`` carries the rows —
-    unlike the owned endpoint, which returns a bare list. Unwrap ``data``, then
-    take the rows: a list under a known key, or, failing that, every
-    list-of-dicts value flattened (which also covers a date-keyed grouping).
+    Many of these endpoints wrap their payload in the envelope
+    ``{status, data, errorCode, message}``, where ``data`` carries the rows
+    (an object), unlike the older ``/users/`` endpoints that return a bare
+    list. Unwrap ``data``, then take the rows: a list under a known key, or,
+    failing that, every list-of-dicts value flattened (which also covers a
+    date-keyed grouping). A bare list or a single object are both handled.
     """
     inner = payload
     if isinstance(payload, dict) and isinstance(payload.get("data"), (dict, list)):
@@ -60,6 +61,10 @@ def partner_rows(payload: Any) -> list[dict[str, Any]]:
         rows = [x for v in inner.values() if isinstance(v, list)
                 for x in v if isinstance(x, dict)]
     return rows
+
+
+# The invited-partner reservations endpoint uses the envelope above.
+partner_rows = envelope_rows
 
 
 def active_reservations(payload: Any) -> list[dict[str, Any]]:
@@ -282,3 +287,83 @@ def parse_users(payload: Any) -> dict[str, str]:
         if uid is not None and name:
             out[str(uid)] = name
     return out
+
+
+_PRIVATE_KEYS = frozenset({"email", "phone", "mobile", "phoneNumber", "phone_number"})
+
+
+def without_private(r: dict[str, Any]) -> dict[str, Any]:
+    """A row minus email/phone only (keeps the name the app shows for a player)."""
+    return {k: v for k, v in r.items() if k not in _PRIVATE_KEYS}
+
+
+def safe_shape(payload: Any) -> Any:
+    """PII-safe description of a payload's shape: keys and list counts, never values."""
+    if isinstance(payload, dict):
+        return {k: (f"list[{len(v)}]" if isinstance(v, list) else type(v).__name__)
+                for k, v in payload.items()}
+    if isinstance(payload, list):
+        return f"list[{len(payload)}]"
+    return type(payload).__name__
+
+
+def has_payload_data(payload: Any) -> bool:
+    """True when a response seems to carry rows — so that zero parsed rows from
+    it signals an unexpected shape worth a warning, not a genuine empty.
+    """
+    if isinstance(payload, list):
+        return len(payload) > 0
+    if isinstance(payload, dict):
+        inner = payload.get("data", payload)
+        if isinstance(inner, list):
+            return len(inner) > 0
+        if isinstance(inner, dict):
+            return any(isinstance(v, list) and v for v in inner.values())
+    return False
+
+
+_STANDBY_ID_KEYS = ("id", "standby_id", "standbyId", "_id")
+_STANDBY_CLUB_KEYS = ("club_id", "clubId")
+_STANDBY_DATE_KEYS = ("date", "start_date", "startDate")
+_STANDBY_COURT_KEYS = ("court_type", "courtType", "category", "court_id", "courtId")
+_PAID_KEYS = ("paid", "payed", "is_paid", "isPaid", "is_paid_reservation")
+_AMOUNT_KEYS = ("amount", "price", "share", "sum")
+
+
+def standby_entries(payload: Any) -> list[dict[str, Any]]:
+    """Waiting-list entries from a /client-app/standby response.
+
+    Best-effort field mapping (the Standby model is not in the recovered app
+    sources, so field names are provisional until confirmed against a real
+    entry); ``raw`` carries the whole row minus the owner's name/email/phone so
+    nothing is lost and no PII is stored. Envelope-aware via envelope_rows.
+    """
+    rows: list[dict[str, Any]] = []
+    for r in envelope_rows(payload):
+        rows.append({
+            "standby_id": _first(r, _STANDBY_ID_KEYS),
+            "club_id": _first(r, _STANDBY_CLUB_KEYS),
+            "date": _first(r, _STANDBY_DATE_KEYS),
+            "start_time": _first(r, _START_KEYS),
+            "end_time": _first(r, _END_KEYS),
+            "court_type": _first(r, _STANDBY_COURT_KEYS),
+            "raw": without_contact_details(r),
+        })
+    return rows
+
+
+def split_participants(payload: Any) -> list[dict[str, Any]]:
+    """Players of a split-payment reservation from a /client-app/reservation/
+    partners response. Shows each player's name (as the app does) and pay
+    status, never phone or email. Field mapping is best-effort until confirmed
+    against a real split-payment game; ``raw`` keeps the row minus email/phone.
+    """
+    rows: list[dict[str, Any]] = []
+    for r in envelope_rows(payload):
+        rows.append({
+            "name": user_display_name(r),
+            "paid": _first(r, _PAID_KEYS),
+            "amount": to_number(_first(r, _AMOUNT_KEYS)),
+            "raw": without_private(r),
+        })
+    return rows

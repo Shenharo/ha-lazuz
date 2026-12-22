@@ -1,7 +1,8 @@
 """Lazuz service registration and handlers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 import voluptuous as vol
@@ -10,7 +11,17 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from ._parse import cancel_by_time
+from .api import LazuzError
+from ._parse import (
+    active_reservations,
+    cancel_by_time,
+    has_payload_data,
+    reservation_start,
+    reservation_title,
+    safe_shape,
+    split_participants,
+    standby_entries,
+)
 from ._resolve import (
     _collect_reservations,
     _first_runtime,
@@ -33,10 +44,17 @@ from .booking import get_manager, prepare_booking
 from .const import CONF_NOTIFY_SERVICE, DOMAIN
 from .entity import account_label
 
+_LOGGER = logging.getLogger(__name__)
+
+# The household plays only at the three Azor clubs; standby is per-club (the GET
+# needs a clubId), so a cross-club "my standby" view queries these by default.
+AZOR_CLUB_IDS = ("136", "137", "270")
+
 SERVICES = (
     "find_court", "query_availability", "query_reservations", "cancel_reservation",
     "open_door", "get_charging_url", "pay_reservation", "request_book",
-    "request_cancel", "confirm_request", "get_wallets",
+    "request_cancel", "confirm_request", "get_wallets", "query_standby",
+    "query_split_payment",
 )
 
 
@@ -166,6 +184,99 @@ def async_register_services(hass: HomeAssistant) -> None:
         entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
         return cast("ServiceResponse", await collect_wallets(entries))
 
+    async def _query_standby(call: ServiceCall) -> ServiceResponse:
+        """Waiting-list (standby) entries — read-only, fetched on demand.
+
+        No background polling (like the wallet screen). Standby is per-club in
+        the app (GET /client-app/standby needs a clubId), so this queries the
+        given club, else the household's Azor clubs, each account with its own
+        token. A response that carries data but yields no rows is logged as a
+        warning (unexpected shape) rather than silently dropped. Read-only:
+        joining or leaving a list is a separate request-only action.
+        """
+        wanted = call.data.get("account")
+        entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
+        club_ids = [str(call.data["club_id"])] if call.data.get("club_id") else list(AZOR_CLUB_IDS)
+        now = datetime.now(timezone.utc)
+        from_date = call.data.get("from_date") or now.date().isoformat()
+        to_date = call.data.get("to_date") or (now + timedelta(days=14)).date().isoformat()
+        rows: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for e in entries:
+            label = account_label(e) or e.title
+            for cid in club_ids:
+                try:
+                    payload = await e.runtime_data.client.async_get_standby(cid, from_date, to_date)
+                except LazuzError as err:
+                    errors.append(f"{label}/{cid}: {err}")
+                    continue
+                parsed = standby_entries(payload)
+                _LOGGER.debug("standby club %s shape=%s rows=%d", cid, safe_shape(payload), len(parsed))
+                if not parsed and has_payload_data(payload):
+                    _LOGGER.warning(
+                        "standby: club %s returned data but no rows parsed; shape=%s",
+                        cid, safe_shape(payload))
+                for row in parsed:
+                    rows.append({"account": label, "account_entry_id": e.entry_id, **row})
+        return cast("ServiceResponse", {"count": len(rows), "standby": rows, "errors": errors})
+
+    async def _query_split_payment(call: ServiceCall) -> ServiceResponse:
+        """Split-payment games — read-only. Paying stays the user's own action.
+
+        'Split payment' is a reservation flag (``splitPayment``); for each
+        upcoming reservation that has it, fetch the players and the time left to
+        pay, on demand (the app loads these when you open the reservation). No
+        payment is ever made here. Reads the already-fetched reservations, so it
+        adds only the per-game participant/time-left calls, and only for the
+        games that are actually split.
+        """
+        wanted = call.data.get("account")
+        entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
+        games: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for e in entries:
+            label = account_label(e) or e.title
+            client = e.runtime_data.client
+            data = e.runtime_data.coordinator.data
+            reservations = (active_reservations(data.get("reservations"))
+                            + active_reservations(data.get("partner_reservations")))
+            for r in reservations:
+                if not r.get("splitPayment"):
+                    continue
+                rid = r.get("id") or r.get("reservation_id") or r.get("reservationId") or r.get("_id")
+                if rid is None:
+                    continue
+                rid = str(rid)
+                participants: list[dict[str, Any]] = []
+                try:
+                    payload = await client.async_get_reservation_partners(rid)
+                    participants = split_participants(payload)
+                    _LOGGER.debug("split participants res %s shape=%s rows=%d",
+                                  rid, safe_shape(payload), len(participants))
+                    if not participants and has_payload_data(payload):
+                        _LOGGER.warning(
+                            "split participants: res %s returned data but no rows; shape=%s",
+                            rid, safe_shape(payload))
+                except LazuzError as err:
+                    errors.append(f"{label}/{rid} participants: {err}")
+                time_left: Any = None
+                try:
+                    time_left = await client.async_get_reservation_time_left(
+                        rid, r.get("club_id") or r.get("clubId"))
+                    _LOGGER.debug("time-left res %s shape=%s", rid, safe_shape(time_left))
+                except LazuzError as err:
+                    errors.append(f"{label}/{rid} time-left: {err}")
+                start = reservation_start(r)
+                games.append({
+                    "account": label,
+                    "res_id": rid,
+                    "title": reservation_title(r),
+                    "start": start.isoformat() if start else None,
+                    "participants": participants,
+                    "time_left": time_left,
+                })
+        return cast("ServiceResponse", {"count": len(games), "split_payment": games, "errors": errors})
+
     async def _request_book(call: ServiceCall) -> ServiceResponse:
         """Create a booking REQUEST — pushes a confirm notification, books nothing.
 
@@ -277,6 +388,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("account"): cv.string, vol.Optional("include_past"): cv.boolean,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "get_wallets", _get_wallets, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "query_standby", _query_standby, schema=vol.Schema({
+        vol.Optional("account"): cv.string, vol.Optional("club_id"): cv.string,
+        vol.Optional("from_date"): cv.string, vol.Optional("to_date"): cv.string,
+    }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "query_split_payment", _query_split_payment, schema=vol.Schema({
         vol.Optional("account"): cv.string,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "request_book", _request_book, schema=vol.Schema({

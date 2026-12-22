@@ -353,6 +353,24 @@ class LazuzClient:
         return await self._request(
             "GET", "/client-app/users/", params={"usersIds": user_ids})
 
+    async def async_get_reservation_partners(self, res_id: Any) -> Any:
+        """GET /client-app/reservation/partners — the participants of one
+        reservation (getReservationsPartners in the app, RestService resId
+        param), used to show a split-payment game's players and pay status.
+        Read-only.
+        """
+        return await self._request(
+            "GET", "/client-app/reservation/partners", params={"resId": res_id})
+
+    async def async_get_reservation_time_left(self, res_id: Any, club_id: Any) -> Any:
+        """GET /client-app/partner/reservations/action/time-left/ — time left to
+        pay a split/partner reservation (getReservationTimeToPay; club_id and
+        res_id params). Read-only.
+        """
+        return await self._request(
+            "GET", "/client-app/partner/reservations/action/time-left/",
+            params={"club_id": club_id, "res_id": res_id})
+
     async def async_get_receipts(self, start: str, end: str) -> Any:
         return await self._request("GET", "/users/reservations/receipts/", params={"start": start, "end": end})
 

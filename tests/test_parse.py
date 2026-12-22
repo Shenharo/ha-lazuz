@@ -7,6 +7,12 @@ from custom_components.lazuz._parse import (
     as_list,
     cancel_by_time,
     cancelation_hours,
+    envelope_rows,
+    has_payload_data,
+    safe_shape,
+    split_participants,
+    standby_entries,
+    without_private,
     parse_dt,
     parse_users,
     parse_wallets,
@@ -53,6 +59,59 @@ def test_partner_rows_bare_list_and_empty():
     assert partner_rows({"status": False, "data": {}}) == []
     assert partner_rows({"status": True, "data": {"reservations": []}}) == []
     assert partner_rows(None) == []
+
+
+def test_envelope_rows_is_the_shared_unwrap():
+    # partner_rows is an alias of the generic envelope_rows.
+    assert envelope_rows is partner_rows
+    assert envelope_rows({"status": True, "data": {"items": [{"a": 1}]}}) == [{"a": 1}]
+
+
+def test_safe_shape_and_has_payload_data():
+    assert safe_shape({"status": True, "data": [1, 2]}) == {"status": "bool", "data": "list[2]"}
+    assert safe_shape([{}, {}]) == "list[2]"
+    assert safe_shape(7) == "int"
+    assert has_payload_data({"status": True, "data": {"reservations": [{"id": 1}]}}) is True
+    assert has_payload_data({"status": True, "data": {"reservations": []}}) is False
+    assert has_payload_data([]) is False
+    assert has_payload_data([{"id": 1}]) is True
+
+
+def test_without_private_drops_phone_email_keeps_name():
+    r = {"name": "דנה", "phone": "+972500000000", "email": "x@y.com", "paid": True}
+    assert without_private(r) == {"name": "דנה", "paid": True}
+
+
+def test_standby_entries_envelope_and_fields():
+    env = {"status": True, "data": {"standby": [
+        {"id": 77, "club_id": 136, "date": "2026-12-24", "start_time": "18:00:00",
+         "end_time": "19:00:00", "court_type": 1, "phone": "+972500000000"},
+    ]}}
+    rows = standby_entries(env)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["standby_id"] == 77
+    assert row["club_id"] == 136
+    assert row["date"] == "2026-12-24"
+    assert row["start_time"] == "18:00:00"
+    assert row["court_type"] == 1
+    # raw is kept for inspection but scrubbed of contact details.
+    assert "phone" not in row["raw"]
+    assert standby_entries({"status": True, "data": {"standby": []}}) == []
+    assert standby_entries(None) == []
+
+
+def test_split_participants_name_and_scrub():
+    env = {"status": True, "data": [
+        {"first_name": "דנה", "last_name": "כהן", "paid": 1, "amount": 25,
+         "phone": "+972500000000", "email": "x@y.com"},
+    ]}
+    rows = split_participants(env)
+    assert rows[0]["name"] == "דנה כהן"
+    assert rows[0]["paid"] == 1
+    assert rows[0]["amount"] == 25.0
+    assert "phone" not in rows[0]["raw"] and "email" not in rows[0]["raw"]
+    assert split_participants(None) == []
 
 
 def test_reservation_cancel_until():

@@ -224,3 +224,42 @@ async def test_get_users_by_ids_hits_users_endpoint():
     assert args[0] == "GET"
     assert args[1].endswith("/client-app/users/")
     assert kwargs["params"] == {"usersIds": "1,2,3"}
+
+
+@pytest.mark.asyncio
+async def test_get_reservation_partners_hits_partners_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"status": true, "data": []}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    out = await c.async_get_reservation_partners("R7")
+    assert out == {"status": True, "data": []}
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "GET"
+    assert args[1].endswith("/client-app/reservation/partners")
+    assert kwargs["params"] == {"resId": "R7"}
+    assert kwargs["headers"]["Authorization"] == "Bearer AT"
+
+
+@pytest.mark.asyncio
+async def test_get_reservation_time_left_hits_time_left_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"status": true, "data": {}}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_get_reservation_time_left("R7", "136")
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "GET"
+    assert args[1].endswith("/client-app/partner/reservations/action/time-left/")
+    assert kwargs["params"] == {"club_id": "136", "res_id": "R7"}
+
+
+@pytest.mark.asyncio
+async def test_get_standby_hits_standby_endpoint_with_club_and_window():
+    sess = _session_returning(_FakeResp(200, '{"status": true, "data": {"standby": []}}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_get_standby("136", "2026-12-22", "2027-01-05")
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "GET"
+    assert args[1].endswith("/client-app/standby")
+    # extended is None and dropped by the request cleaner; the app sends the rest.
+    assert kwargs["params"] == {"fromDate": "2026-12-22", "toDate": "2027-01-05", "clubId": "136"}
