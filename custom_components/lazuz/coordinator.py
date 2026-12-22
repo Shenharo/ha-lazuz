@@ -97,6 +97,27 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except LazuzApiError as err:
             _LOGGER.debug("partner reservations fetch failed: %s", err)
             return []
+        # TEMP probe (DEBUG, PII-safe: logs shape and field NAMES only, never
+        # values) to diagnose why invited-partner bookings do not come through.
+        # Remove once the partner response shape is confirmed against live data.
+        _LOGGER.debug("partner fetch window from=%s to=%s", start, end)
+        if isinstance(partner, dict):
+            _LOGGER.debug(
+                "partner raw dict: %s",
+                {k: (f"list[{len(v)}]" if isinstance(v, list) else type(v).__name__)
+                 for k, v in partner.items()},
+            )
+            for v in partner.values():
+                if isinstance(v, list) and v and isinstance(v[0], dict):
+                    _LOGGER.debug("partner first-item field names: %s", sorted(v[0].keys()))
+                    break
+        elif isinstance(partner, list):
+            _LOGGER.debug(
+                "partner raw list len=%d first field names=%s", len(partner),
+                sorted(partner[0].keys()) if partner and isinstance(partner[0], dict) else None,
+            )
+        else:
+            _LOGGER.debug("partner raw type=%s", type(partner).__name__)
         rows = as_list(partner)
         booker_ids = sorted({
             str(reservation_booker_id(r))
