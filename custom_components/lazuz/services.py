@@ -143,7 +143,9 @@ def async_register_services(hass: HomeAssistant) -> None:
 
         Both household members see both accounts' bookings (Omer's choice), so
         each row carries ``account`` = the owner's label, making whose-is-whose
-        unambiguous. Each account's own token already fetched its own list; this
+        unambiguous. Rows also carry ``is_partner`` and ``booked_by`` for games
+        someone else booked and invited the account to. Each account's own token
+        already fetched its own lists; this
         only merges them for display.
         """
         include_past = bool(call.data.get("include_past", False))

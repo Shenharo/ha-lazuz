@@ -114,6 +114,39 @@ def _reservation_deadline(entry: LazuzConfigEntry, res_id: str) -> datetime | No
     return reservation_cancel_until(r)
 
 
+def _reservation_id(r: dict[str, Any]) -> str | None:
+    rid = r.get("id") or r.get("reservation_id") or r.get("reservationId") or r.get("_id")
+    return str(rid) if rid is not None else None
+
+
+def _reservation_row(
+    r: dict[str, Any], label: str | None, entry_id: str, now: datetime,
+    include_past: bool, *, is_partner: bool, booked_by: str | None,
+) -> dict[str, Any] | None:
+    """Build one merged reservation row, or None if it is past and filtered out."""
+    start = reservation_start(r)
+    if not include_past and (start is None or start < now):
+        return None
+    cancel_until = reservation_cancel_until(r)
+    # The app lets you cancel while now is before cancel_until; unknown
+    # deadline -> cancellable is None (don't claim either way).
+    cancellable = None if cancel_until is None else now < cancel_until
+    return {
+        "account": label,
+        "account_entry_id": entry_id,
+        "title": reservation_title(r),
+        "start": start.isoformat() if start else None,
+        "cancel_until": cancel_until.isoformat() if cancel_until else None,
+        "cancellable": cancellable,
+        # Whether someone else booked this and invited the account owner, plus
+        # that person's name (names only, never phone). False / None for the
+        # account's own bookings.
+        "is_partner": is_partner,
+        "booked_by": booked_by,
+        "raw": without_contact_details(r),
+    }
+
+
 def _collect_reservations(
     entries: list[LazuzConfigEntry], now: datetime, include_past: bool = False
 ) -> list[dict[str, Any]]:
@@ -121,28 +154,35 @@ def _collect_reservations(
 
     Both household members see both accounts' bookings (Omer's choice), so the
     owner must be unambiguous: every row carries ``account`` (the owner's label).
-    Each account's own token already fetched its own list — this only merges.
+    Includes partner bookings (ones someone else booked and added the account to),
+    tagged ``is_partner`` with the booker's ``booked_by`` name; a booking the
+    account made itself (same id already in its own list) is never double-counted.
+    Each account's own token already fetched both lists — this only merges.
     """
     rows: list[dict[str, Any]] = []
     for e in entries:
         label = account_label(e) or e.title
-        for r in active_reservations(e.runtime_data.coordinator.data.get("reservations")):
-            start = reservation_start(r)
-            if not include_past and (start is None or start < now):
-                continue
-            cancel_until = reservation_cancel_until(r)
-            # The app lets you cancel while now is before cancel_until; unknown
-            # deadline -> cancellable is None (don't claim either way).
-            cancellable = None if cancel_until is None else now < cancel_until
-            rows.append({
-                "account": label,
-                "account_entry_id": e.entry_id,
-                "title": reservation_title(r),
-                "start": start.isoformat() if start else None,
-                "cancel_until": cancel_until.isoformat() if cancel_until else None,
-                "cancellable": cancellable,
-                "raw": without_contact_details(r),
-            })
+        data = e.runtime_data.coordinator.data
+        owned_ids: set[str] = set()
+        for r in active_reservations(data.get("reservations")):
+            rid = _reservation_id(r)
+            if rid is not None:
+                owned_ids.add(rid)
+            row = _reservation_row(
+                r, label, e.entry_id, now, include_past, is_partner=False, booked_by=None
+            )
+            if row is not None:
+                rows.append(row)
+        for r in active_reservations(data.get("partner_reservations")):
+            rid = _reservation_id(r)
+            if rid is not None and rid in owned_ids:
+                continue  # the account booked this itself; keep the owned copy only
+            row = _reservation_row(
+                r, label, e.entry_id, now, include_past,
+                is_partner=True, booked_by=r.get("booked_by_name"),
+            )
+            if row is not None:
+                rows.append(row)
     rows.sort(key=lambda x: x["start"] or "")
     return rows
 

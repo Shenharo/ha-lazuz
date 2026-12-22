@@ -26,9 +26,13 @@ from custom_components.lazuz.const import (
 )
 
 
-def _entry(entry_id, *, name="", label="", phone="", title="", reservations=None):
+def _entry(entry_id, *, name="", label="", phone="", title="", reservations=None,
+           partner_reservations=None):
     data = {CONF_NAME: name, CONF_LABEL: label, CONF_PHONE: phone}
-    coordinator = SimpleNamespace(data={"reservations": reservations or []})
+    coordinator = SimpleNamespace(data={
+        "reservations": reservations or [],
+        "partner_reservations": partner_reservations or [],
+    })
     return SimpleNamespace(
         entry_id=entry_id,
         title=title or f"Lazuz ({label or name})",
@@ -237,3 +241,53 @@ async def test_collect_wallets_one_account_fails_others_survive():
 async def test_collect_wallets_empty_account_list():
     out = await collect_wallets([])
     assert out == {"count": 0, "wallets": [], "errors": []}
+
+
+# ---- partner bookings merged into the reservations list ------------------
+
+def test_collect_reservations_includes_partner_with_booker_name():
+    now = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    mine = _iso(now + timedelta(days=2))
+    theirs = _iso(now + timedelta(hours=3))
+    a = _entry(
+        "E1", label="daniela",
+        reservations=[{"id": 1, "start": mine, "clubName": "My court"}],
+        partner_reservations=[{
+            "id": 99, "start": theirs, "clubName": "Friend court",
+            "is_partner": True, "booked_by_name": "Dana Levi",
+        }],
+    )
+    rows = {r["raw"].get("id"): r for r in _collect_reservations([a], now)}
+    assert rows[1]["is_partner"] is False and rows[1]["booked_by"] is None
+    assert rows[99]["is_partner"] is True and rows[99]["booked_by"] == "Dana Levi"
+    assert rows[99]["account"] == "daniela"  # still shows under her
+
+
+def test_collect_reservations_dedupes_partner_against_owned():
+    now = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    start = _iso(now + timedelta(days=1))
+    # the same booking appears in both lists (the account created it and is also
+    # listed as a participant); the owned copy wins and it is not double-counted.
+    a = _entry(
+        "E1", label="daniela",
+        reservations=[{"id": 7, "start": start, "clubName": "Court"}],
+        partner_reservations=[{
+            "id": 7, "start": start, "clubName": "Court",
+            "is_partner": True, "booked_by_name": "Someone",
+        }],
+    )
+    rows = _collect_reservations([a], now)
+    assert len(rows) == 1
+    assert rows[0]["is_partner"] is False  # kept the owned copy
+
+
+def test_collect_reservations_partner_booked_by_none_when_name_unresolved():
+    now = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    start = _iso(now + timedelta(days=1))
+    a = _entry("E1", label="daniela", partner_reservations=[
+        {"id": 5, "start": start, "clubName": "Court"},  # no booked_by_name
+    ])
+    rows = _collect_reservations([a], now)
+    assert len(rows) == 1
+    assert rows[0]["is_partner"] is True
+    assert rows[0]["booked_by"] is None

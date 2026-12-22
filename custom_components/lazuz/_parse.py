@@ -118,6 +118,14 @@ def reservation_title(r: dict[str, Any]) -> str:
     return str(_first(r, _TITLE_KEYS) or "Reservation").strip()
 
 
+def reservation_booker_id(r: dict[str, Any]) -> Any:
+    """Who created this booking — the app's ``created_by_user`` (a user id), with
+    ``client_id`` as a fallback. For a partner booking this is the other person
+    who booked and invited you; for your own it is you.
+    """
+    return _first(r, ("created_by_user", "createdByUser", "client_id", "clientId"))
+
+
 def reservation_cancel_until(r: dict[str, Any]) -> datetime | None:
     """The moment until which this reservation may be cancelled, or None if absent.
 
@@ -217,3 +225,41 @@ def parse_wallets(payload: Any) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+_USER_LIST_KEYS = ("users", "results", "data", "items", "result")
+_USER_ID_KEYS = ("id", "user_id", "userId", "_id", "client_id")
+_USER_NAME_KEYS = ("name", "full_name", "fullName", "display_name")
+
+
+def user_display_name(u: dict[str, Any]) -> str | None:
+    """A person's display name from a user object: first + last, else a name field.
+
+    Deliberately never returns phone or email — only the name parts the app shows
+    for a partner/booker. Returns None when no name is present.
+    """
+    first = str(u.get("first_name") or u.get("firstName") or "").strip()
+    last = str(u.get("last_name") or u.get("lastName") or "").strip()
+    full = (first + " " + last).strip()
+    if full:
+        return full
+    name = _first(u, _USER_NAME_KEYS)
+    if name:
+        s = str(name).strip()
+        return s or None
+    return None
+
+
+def parse_users(payload: Any) -> dict[str, str]:
+    """Map user id -> display name from a /client-app/users payload (names only).
+
+    Used to turn a partner booking's booker id into a name. Phone numbers in the
+    payload are never read or stored.
+    """
+    out: dict[str, str] = {}
+    for u in pick_list(payload, _USER_LIST_KEYS):
+        uid = _first(u, _USER_ID_KEYS)
+        name = user_display_name(u)
+        if uid is not None and name:
+            out[str(uid)] = name
+    return out

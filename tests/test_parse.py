@@ -8,12 +8,15 @@ from custom_components.lazuz._parse import (
     cancel_by_time,
     cancelation_hours,
     parse_dt,
+    parse_users,
     parse_wallets,
+    reservation_booker_id,
     reservation_cancel_until,
     reservation_end,
     reservation_start,
     reservation_title,
     to_number,
+    user_display_name,
     without_contact_details,
 )
 
@@ -175,3 +178,40 @@ def test_without_contact_details():
 def test_epoch_start_is_exact_moment():
     when = datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
     assert reservation_start({"start": when.timestamp()}) == when
+# ---- partner-booking name resolution (names only, never phone) -----------
+
+def test_reservation_booker_id_prefers_created_by_user():
+    assert reservation_booker_id({"created_by_user": 711, "client_id": 1}) == 711
+    # falls back to client_id when created_by_user is absent
+    assert reservation_booker_id({"client_id": 777}) == 777
+    assert reservation_booker_id({}) is None
+
+
+def test_user_display_name_first_last_then_name():
+    assert user_display_name({"first_name": "Dana", "last_name": "Levi"}) == "Dana Levi"
+    assert user_display_name({"first_name": "Dana"}) == "Dana"
+    assert user_display_name({"name": "Dana L."}) == "Dana L."
+    assert user_display_name({}) is None
+
+
+def test_user_display_name_never_returns_phone():
+    # a user object with only a phone yields no name (phone is never a name)
+    assert user_display_name({"phone": "0541234567"}) is None
+
+
+def test_parse_users_maps_ids_to_names_and_drops_phone():
+    payload = {"users": [
+        {"id": 711, "first_name": "Dana", "last_name": "Levi", "phone": "0541234567"},
+        {"user_id": 722, "name": "Noa"},
+        {"id": 5, "phone": "0500000000"},  # no name -> skipped
+    ]}
+    out = parse_users(payload)
+    assert out == {"711": "Dana Levi", "722": "Noa"}
+    # no phone number leaks into the mapping
+    assert "0541234567" not in str(out)
+
+
+def test_parse_users_bare_list_and_empty():
+    assert parse_users([{"id": 1, "first_name": "A"}]) == {"1": "A"}
+    assert parse_users(None) == {}
+    assert parse_users({"nope": 1}) == {}

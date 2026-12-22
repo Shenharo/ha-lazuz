@@ -150,7 +150,9 @@ query_reservations:
   name: Reservations (all accounts)
   description: >-
     Return upcoming reservations merged across every configured account, each row
-    tagged with the owner's label so whose-is-whose is clear (read-only).
+    tagged with the owner's label so whose-is-whose is clear (read-only). Includes
+    games someone else booked and invited the account to: those rows are marked
+    is_partner with the booker's name in booked_by.
   fields:
     account:
       name: Account

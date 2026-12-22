@@ -332,6 +332,27 @@ class LazuzClient:
     async def async_get_reservations(self, start: str, end: str) -> Any:
         return await self._request("GET", "/users/reservations/", params={"start": start, "end": end})
 
+    async def async_get_partner_reservations(self, from_date: str, to_date: str) -> Any:
+        """GET /client-app/partner/reservations/ — bookings where this user is an
+        invited partner (someone else booked and added them). Read-only.
+
+        A SEPARATE endpoint from /users/reservations/ (which returns only bookings
+        the user created); the app's reservations screen loads both. Same
+        app-identical query params the app sends (getReservationsAsPartner).
+        """
+        return await self._request(
+            "GET", "/client-app/partner/reservations/",
+            params={"from_date": from_date, "to_date": to_date},
+        )
+
+    async def async_get_users_by_ids(self, user_ids: str) -> Any:
+        """GET /client-app/users/ — resolve a comma-separated list of user ids to
+        their public profiles (the app's getUsersByIds), used to show a partner
+        booking's booker name. Read-only; callers keep only names, never phones.
+        """
+        return await self._request(
+            "GET", "/client-app/users/", params={"usersIds": user_ids})
+
     async def async_get_receipts(self, start: str, end: str) -> Any:
         return await self._request("GET", "/users/reservations/receipts/", params={"start": start, "end": end})
 

@@ -197,3 +197,30 @@ async def test_cancel_reservation_patches_cancel_endpoint():
     assert args[0] == "PATCH"
     assert args[1].endswith("/users/reservations/cancel")
     assert kwargs["json"] == {"res_id": "R9"}
+
+
+@pytest.mark.asyncio
+async def test_get_partner_reservations_hits_partner_endpoint():
+    sess = _session_returning(_FakeResp(200, '[{"id": 99}]'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    out = await c.async_get_partner_reservations("2026-12-22", "2027-01-21")
+    assert out == [{"id": 99}]
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "GET"
+    assert args[1].endswith("/client-app/partner/reservations/")
+    assert kwargs["params"] == {"from_date": "2026-12-22", "to_date": "2027-01-21"}
+    assert kwargs["headers"]["Authorization"] == "Bearer AT"
+
+
+@pytest.mark.asyncio
+async def test_get_users_by_ids_hits_users_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"users": [{"id": 1, "first_name": "A"}]}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    out = await c.async_get_users_by_ids("1,2,3")
+    assert out == {"users": [{"id": 1, "first_name": "A"}]}
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "GET"
+    assert args[1].endswith("/client-app/users/")
+    assert kwargs["params"] == {"usersIds": "1,2,3"}

@@ -11,6 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import LazuzApiError, LazuzAuthError, LazuzClient
+from ._parse import as_list, parse_users, reservation_booker_id
 from .const import (
     CONF_CLUB_ID,
     RESERVATION_LOOKAHEAD_DAYS,
@@ -78,13 +79,51 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 catalog.append(tagged)
         return catalog
 
+    async def _fetch_partner_reservations(
+        self, start: str, end: str
+    ) -> list[dict[str, Any]]:
+        """Bookings where this account is an invited partner, with the booker's
+        NAME resolved (the record carries only a user id).
+
+        Mirrors the app: one GET /client-app/partner/reservations/, then — only
+        when there are any — one GET /client-app/users/ to turn the booker ids
+        into names, exactly as the app's reservations screen does. Names only;
+        phone numbers are never read. Each row is tagged is_partner=True and
+        booked_by_name. Any failure is logged and yields an empty list so the
+        account's own reservations are unaffected.
+        """
+        try:
+            partner = await self.client.async_get_partner_reservations(start, end)
+        except LazuzApiError as err:
+            _LOGGER.debug("partner reservations fetch failed: %s", err)
+            return []
+        rows = as_list(partner)
+        booker_ids = sorted({
+            str(reservation_booker_id(r))
+            for r in rows
+            if reservation_booker_id(r) is not None
+        })
+        names: dict[str, str] = {}
+        if booker_ids:
+            try:
+                names = parse_users(
+                    await self.client.async_get_users_by_ids(",".join(booker_ids))
+                )
+            except LazuzApiError as err:
+                _LOGGER.debug("partner booker-name lookup failed: %s", err)
+        for r in rows:
+            bid = reservation_booker_id(r)
+            r["booked_by_name"] = names.get(str(bid)) if bid is not None else None
+            r["is_partner"] = True
+        return rows
+
     async def _async_update_data(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         start = (now - timedelta(days=RESERVATION_LOOKBACK_DAYS)).date().isoformat()
         end = (now + timedelta(days=RESERVATION_LOOKAHEAD_DAYS)).date().isoformat()
         data: dict[str, Any] = {
-            "reservations": [], "favorites": [], "court_types": [],
-            "can_open_door": None, "active_door": None,
+            "reservations": [], "partner_reservations": [], "favorites": [],
+            "court_types": [], "can_open_door": None, "active_door": None,
         }
         # Proactive token renewal before expiry (mirrors the app's JWT timer).
         try:
@@ -101,6 +140,12 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except LazuzApiError as err:
             raise UpdateFailed(f"fetch failed: {err}") from err
+
+        # Partner bookings: ones someone else booked and added this user to. The
+        # app's reservations screen loads these from a separate endpoint alongside
+        # the user's own, so we do the same — one GET per cycle, no extra polling.
+        # A failure here is non-fatal: the user's own reservations still show.
+        data["partner_reservations"] = await self._fetch_partner_reservations(start, end)
 
         if self._court_types is None:
             self._court_types = await self._build_court_catalog()
