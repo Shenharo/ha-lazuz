@@ -43,6 +43,25 @@ def as_list(payload: Any) -> list[dict[str, Any]]:
     return pick_list(payload, _LIST_KEYS)
 
 
+def partner_rows(payload: Any) -> list[dict[str, Any]]:
+    """Reservation rows from the partner endpoint's response.
+
+    That endpoint wraps its payload in the Lazuz envelope
+    ``{status, data, errorCode, message}``, where ``data`` carries the rows —
+    unlike the owned endpoint, which returns a bare list. Unwrap ``data``, then
+    take the rows: a list under a known key, or, failing that, every
+    list-of-dicts value flattened (which also covers a date-keyed grouping).
+    """
+    inner = payload
+    if isinstance(payload, dict) and isinstance(payload.get("data"), (dict, list)):
+        inner = payload["data"]
+    rows = as_list(inner)
+    if not rows and isinstance(inner, dict):
+        rows = [x for v in inner.values() if isinstance(v, list)
+                for x in v if isinstance(x, dict)]
+    return rows
+
+
 def active_reservations(payload: Any) -> list[dict[str, Any]]:
     """The reservations in ``payload`` that have not been cancelled."""
     return [r for r in as_list(payload) if not r.get("canceled")]

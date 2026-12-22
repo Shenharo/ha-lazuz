@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import LazuzApiError, LazuzAuthError, LazuzClient
-from ._parse import as_list, parse_users, reservation_booker_id
+from ._parse import parse_users, partner_rows, reservation_booker_id
 from .const import (
     CONF_CLUB_ID,
     RESERVATION_LOOKAHEAD_DAYS,
@@ -97,28 +97,26 @@ class LazuzCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except LazuzApiError as err:
             _LOGGER.debug("partner reservations fetch failed: %s", err)
             return []
-        # TEMP probe (DEBUG, PII-safe: logs shape and field NAMES only, never
-        # values) to diagnose why invited-partner bookings do not come through.
-        # Remove once the partner response shape is confirmed against live data.
+        # The partner endpoint wraps its rows in the Lazuz envelope
+        # {status, data, errorCode, message}; partner_rows unwraps it.
+        rows = partner_rows(partner)
+        # TEMP probe (DEBUG, PII-safe: shape and field NAMES only, never values).
         _LOGGER.debug("partner fetch window from=%s to=%s", start, end)
-        if isinstance(partner, dict):
+        _LOGGER.debug(
+            "partner envelope keys=%s",
+            sorted(partner.keys()) if isinstance(partner, dict) else type(partner).__name__,
+        )
+        data = partner.get("data") if isinstance(partner, dict) else None
+        if isinstance(data, dict):
             _LOGGER.debug(
-                "partner raw dict: %s",
+                "partner data keys: %s",
                 {k: (f"list[{len(v)}]" if isinstance(v, list) else type(v).__name__)
-                 for k, v in partner.items()},
+                 for k, v in data.items()},
             )
-            for v in partner.values():
-                if isinstance(v, list) and v and isinstance(v[0], dict):
-                    _LOGGER.debug("partner first-item field names: %s", sorted(v[0].keys()))
-                    break
-        elif isinstance(partner, list):
-            _LOGGER.debug(
-                "partner raw list len=%d first field names=%s", len(partner),
-                sorted(partner[0].keys()) if partner and isinstance(partner[0], dict) else None,
-            )
-        else:
-            _LOGGER.debug("partner raw type=%s", type(partner).__name__)
-        rows = as_list(partner)
+        _LOGGER.debug(
+            "partner rows=%d first field names=%s",
+            len(rows), sorted(rows[0].keys()) if rows else None,
+        )
         booker_ids = sorted({
             str(reservation_booker_id(r))
             for r in rows

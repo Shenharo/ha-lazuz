@@ -10,6 +10,7 @@ from custom_components.lazuz._parse import (
     parse_dt,
     parse_users,
     parse_wallets,
+    partner_rows,
     reservation_booker_id,
     reservation_cancel_until,
     reservation_end,
@@ -27,6 +28,31 @@ def test_as_list_variants():
     assert as_list({"data": [{"a": 1}]}) == [{"a": 1}]
     assert as_list({"nope": 1}) == []
     assert as_list(42) == []
+
+
+def test_partner_rows_unwraps_envelope():
+    # The live partner endpoint wraps rows in {status, data, errorCode, message}.
+    env = {"status": True, "errorCode": None, "message": "",
+           "data": {"reservations": [{"id": 1}, {"id": 2}]}}
+    assert partner_rows(env) == [{"id": 1}, {"id": 2}]
+
+
+def test_partner_rows_data_is_bare_list():
+    assert partner_rows({"status": True, "data": [{"id": 9}]}) == [{"id": 9}]
+
+
+def test_partner_rows_data_date_keyed_is_flattened():
+    env = {"status": True, "data": {"2026-12-23": [{"id": 1}], "2026-12-27": [{"id": 2}, {"id": 3}]}}
+    ids = sorted(r["id"] for r in partner_rows(env))
+    assert ids == [1, 2, 3]
+
+
+def test_partner_rows_bare_list_and_empty():
+    # Owned-style bare list still works; empties never raise.
+    assert partner_rows([{"id": 5}]) == [{"id": 5}]
+    assert partner_rows({"status": False, "data": {}}) == []
+    assert partner_rows({"status": True, "data": {"reservations": []}}) == []
+    assert partner_rows(None) == []
 
 
 def test_reservation_cancel_until():
