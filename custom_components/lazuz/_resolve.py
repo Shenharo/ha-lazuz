@@ -5,18 +5,20 @@ action runs as, and refusing to guess when more than one is configured.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from ._parse import (
+    active_reservations,
     as_list,
     parse_wallets,
     reservation_cancel_until,
     reservation_start,
     reservation_title,
+    without_contact_details,
 )
 from .api import LazuzError
 from .const import CONF_LABEL, CONF_NAME, CONF_PHONE, DOMAIN
@@ -109,10 +111,7 @@ def _reservation_deadline(entry: LazuzConfigEntry, res_id: str) -> datetime | No
     r = _find_reservation(entry, res_id)
     if r is None:
         return None
-    deadline = reservation_cancel_until(r)
-    if deadline is not None and deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=timezone.utc)
-    return deadline
+    return reservation_cancel_until(r)
 
 
 def _collect_reservations(
@@ -127,15 +126,11 @@ def _collect_reservations(
     rows: list[dict[str, Any]] = []
     for e in entries:
         label = account_label(e) or e.title
-        for r in as_list(e.runtime_data.coordinator.data.get("reservations")):
+        for r in active_reservations(e.runtime_data.coordinator.data.get("reservations")):
             start = reservation_start(r)
-            if start is not None and start.tzinfo is None:
-                start = start.replace(tzinfo=timezone.utc)
             if not include_past and (start is None or start < now):
                 continue
             cancel_until = reservation_cancel_until(r)
-            if cancel_until is not None and cancel_until.tzinfo is None:
-                cancel_until = cancel_until.replace(tzinfo=timezone.utc)
             # The app lets you cancel while now is before cancel_until; unknown
             # deadline -> cancellable is None (don't claim either way).
             cancellable = None if cancel_until is None else now < cancel_until
@@ -146,7 +141,7 @@ def _collect_reservations(
                 "start": start.isoformat() if start else None,
                 "cancel_until": cancel_until.isoformat() if cancel_until else None,
                 "cancellable": cancellable,
-                "raw": r,
+                "raw": without_contact_details(r),
             })
     rows.sort(key=lambda x: x["start"] or "")
     return rows

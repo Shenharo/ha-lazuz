@@ -2,14 +2,19 @@
 from datetime import datetime
 
 from custom_components.lazuz._parse import (
+    LAZUZ_TZ,
+    active_reservations,
     as_list,
     cancel_by_time,
     cancelation_hours,
     parse_dt,
     parse_wallets,
     reservation_cancel_until,
+    reservation_end,
     reservation_start,
+    reservation_title,
     to_number,
+    without_contact_details,
 )
 
 
@@ -22,8 +27,8 @@ def test_as_list_variants():
 
 
 def test_reservation_cancel_until():
-    assert reservation_cancel_until({"cancel_until": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30)
-    assert reservation_cancel_until({"cancelUntil": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30)
+    assert reservation_cancel_until({"cancel_until": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
+    assert reservation_cancel_until({"cancelUntil": "2027-01-02T18:30:00"}) == datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
     assert reservation_cancel_until({}) is None
     assert reservation_cancel_until({"cancel_until": ""}) is None
 
@@ -55,7 +60,7 @@ def test_parse_dt():
 
 
 def test_reservation_start():
-    assert reservation_start({"start": "2026-12-26T08:00:00"}) == datetime(2026, 12, 26, 8, 0)
+    assert reservation_start({"start": "2026-12-26T08:00:00"}) == datetime(2026, 12, 26, 8, 0, tzinfo=LAZUZ_TZ)
     assert reservation_start({"startTime": "2026-12-26T09:00:00"}).hour == 9
     assert reservation_start({"irrelevant": 1}) is None
 
@@ -108,3 +113,65 @@ def test_parse_wallets_empty_and_malformed():
     assert parse_wallets(["x", 3, {"id": 2, "balance": 10}]) == [
         {"wallet_id": 2, "club_id": None, "club_name": None, "balance": 10.0, "raw": {"id": 2, "balance": 10}}
     ]
+
+
+# Shape of a live /users/reservations row; every value here is a placeholder.
+LIVE_ROW = {
+    "id": 1, "club_id": 2, "court_id": 3, "cTitle": " Court 1 ",
+    "start_date": "2027-01-02", "end_date": "2027-01-02",
+    "start_time": "18:30:00", "end_time": "19:30:00",
+    "cancel_until": "2027-01-02T10:30:00.000Z", "canceled": None,
+    "name": "Test", "email": "test@example.com", "phone": "+972500000000",
+}
+
+
+def test_live_row_split_date_and_time():
+    assert reservation_start(LIVE_ROW) == datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
+    assert reservation_end(LIVE_ROW) == datetime(2027, 1, 2, 19, 30, tzinfo=LAZUZ_TZ)
+    # 18:30 in Israel winter time is 16:30 UTC
+    assert reservation_start(LIVE_ROW).utcoffset().total_seconds() == 2 * 3600
+
+
+def test_live_row_summer_time():
+    start = reservation_start({"start_date": "2027-07-02", "start_time": "18:30:00"})
+    assert start.utcoffset().total_seconds() == 3 * 3600
+
+
+def test_live_row_date_as_full_timestamp():
+    row = {"start_date": "2027-01-02T00:00:00.000Z", "start_time": "18:30:00"}
+    assert reservation_start(row) == datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
+
+
+def test_malformed_split_time_is_none():
+    assert reservation_start({"start_date": "2027-01-02", "start_time": "soon"}) is None
+    assert reservation_start({"start_date": "2027-01-02", "start_time": None}) is None
+
+
+def test_reservation_end_past_midnight():
+    row = {**LIVE_ROW, "start_time": "23:00:00", "end_time": "00:00:00"}
+    assert reservation_end(row) == datetime(2027, 1, 3, 0, 0, tzinfo=LAZUZ_TZ)
+
+
+def test_cancel_until_z_suffix_is_israel_time():
+    # 8-hour window before an 18:30 court
+    assert reservation_cancel_until(LIVE_ROW) == datetime(2027, 1, 2, 10, 30, tzinfo=LAZUZ_TZ)
+
+
+def test_title_is_the_court_not_the_owner():
+    assert reservation_title(LIVE_ROW) == "Court 1"
+    assert reservation_title({}) == "Reservation"
+
+
+def test_active_reservations_drops_cancelled():
+    assert active_reservations([LIVE_ROW, {**LIVE_ROW, "canceled": 1}]) == [LIVE_ROW]
+
+
+def test_without_contact_details():
+    clean = without_contact_details(LIVE_ROW)
+    assert not {"name", "email", "phone"} & clean.keys()
+    assert clean["cTitle"] == LIVE_ROW["cTitle"]
+
+
+def test_epoch_start_is_exact_moment():
+    when = datetime(2027, 1, 2, 18, 30, tzinfo=LAZUZ_TZ)
+    assert reservation_start({"start": when.timestamp()}) == when

@@ -3,11 +3,18 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
+
+# Lazuz reports court times as Israel wall-clock time, with no offset.
+LAZUZ_TZ = ZoneInfo("Asia/Jerusalem")
 
 _LIST_KEYS = ("reservations", "data", "items", "result", "results")
 _START_KEYS = ("start", "startTime", "start_time", "from", "date", "reservationDate", "dateTime")
 _END_KEYS = ("end", "endTime", "end_time", "to", "finish")
-_TITLE_KEYS = ("clubName", "club_name", "title", "name", "courtName", "court_type")
+# "name" on a live row is the account owner's own name, so every court key wins over it.
+_TITLE_KEYS = ("clubName", "club_name", "title", "cTitle", "courtName", "name", "court_type")
+# The account owner's contact details, echoed back on every live row.
+_CONTACT_KEYS = frozenset({"name", "email", "phone"})
 # The server stamps each reservation with an absolute "cancel until" moment
 # (ReservationModel.cancel_until in the app): you may cancel while now is before
 # it. The app reads this field directly and compares it to now, so we do too —
@@ -36,6 +43,20 @@ def as_list(payload: Any) -> list[dict[str, Any]]:
     return pick_list(payload, _LIST_KEYS)
 
 
+def active_reservations(payload: Any) -> list[dict[str, Any]]:
+    """The reservations in ``payload`` that have not been cancelled."""
+    return [r for r in as_list(payload) if not r.get("canceled")]
+
+
+def without_contact_details(r: dict[str, Any]) -> dict[str, Any]:
+    """A reservation row minus the owner's name, email and phone.
+
+    For anything Home Assistant stores or shows (state attributes are written to
+    the recorder database).
+    """
+    return {k: v for k, v in r.items() if k not in _CONTACT_KEYS}
+
+
 def _first(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
     for k in keys:
         if d.get(k) not in (None, ""):
@@ -51,28 +72,63 @@ def parse_dt(value: Any) -> datetime | None:
             ts = float(value)
             if ts > 1e12:  # milliseconds
                 ts /= 1000.0
-            return datetime.fromtimestamp(ts)
+            return datetime.fromtimestamp(ts, LAZUZ_TZ)
         s = str(value).replace("Z", "+00:00")
         return datetime.fromisoformat(s)
     except (ValueError, OSError, OverflowError):
         return None
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    """Attach Israel time to a datetime that carries no offset."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=LAZUZ_TZ)
+
+
+def _reservation_dt(
+    r: dict[str, Any], date_key: str, time_key: str, keys: tuple[str, ...]
+) -> datetime | None:
+    """A reservation moment, always timezone-aware.
+
+    Live rows split it in two (``start_date`` "2027-01-02" + ``start_time``
+    "18:30:00"); a single full timestamp under one of ``keys`` also works.
+    """
+    if r.get(date_key) and r.get(time_key):
+        joined = parse_dt(f"{str(r[date_key])[:10]}T{r[time_key]}")
+        if joined is not None:
+            return _aware(joined)
+    return _aware(parse_dt(_first(r, keys)))
+
+
 def reservation_start(r: dict[str, Any]) -> datetime | None:
-    return parse_dt(_first(r, _START_KEYS))
+    return _reservation_dt(r, "start_date", "start_time", _START_KEYS)
 
 
 def reservation_end(r: dict[str, Any]) -> datetime | None:
-    return parse_dt(_first(r, _END_KEYS))
+    """The end moment; one at or before the start means it runs past midnight."""
+    end = _reservation_dt(r, "end_date", "end_time", _END_KEYS)
+    start = reservation_start(r)
+    if end is not None and start is not None and end <= start:
+        end += timedelta(days=1)
+    return end
 
 
 def reservation_title(r: dict[str, Any]) -> str:
-    return str(_first(r, _TITLE_KEYS) or "Reservation")
+    return str(_first(r, _TITLE_KEYS) or "Reservation").strip()
 
 
 def reservation_cancel_until(r: dict[str, Any]) -> datetime | None:
-    """The moment until which this reservation may be cancelled, or None if absent."""
-    return parse_dt(_first(r, _CANCEL_KEYS))
+    """The moment until which this reservation may be cancelled, or None if absent.
+
+    The server writes Israel wall-clock time but suffixes it with "Z": an 08:00
+    court with a 3-hour window comes back as "05:00:00.000Z". Reading that as UTC
+    would show a deadline 2-3 hours after the real one, so the "Z" is dropped.
+    """
+    value = _first(r, _CANCEL_KEYS)
+    if isinstance(value, str):
+        value = value.removesuffix("Z")
+    return _aware(parse_dt(value))
 
 
 # A club's "cancel until N hours before start" policy. The app reads it from the

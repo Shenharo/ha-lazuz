@@ -12,10 +12,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LazuzConfigEntry
 from ._parse import (
-    as_list,
+    active_reservations,
     reservation_cancel_until,
     reservation_start,
     reservation_title,
+    without_contact_details,
 )
 from .coordinator import LazuzCoordinator
 from .entity import LazuzEntity
@@ -28,14 +29,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry, add: A
 
 def _upcoming(coord: LazuzCoordinator) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
-    items = as_list(coord.data.get("reservations"))
+    items = active_reservations(coord.data.get("reservations"))
     future = []
     for r in items:
         start = reservation_start(r)
         if start is None:
             continue
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
         if start >= now:
             future.append((start, r))
     future.sort(key=lambda t: t[0])
@@ -56,7 +55,11 @@ class LazuzUpcomingCountSensor(LazuzEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"reservations": _upcoming(self.coordinator)[:10]}
+        return {
+            "reservations": [
+                without_contact_details(r) for r in _upcoming(self.coordinator)[:10]
+            ]
+        }
 
 
 class LazuzNextReservationSensor(LazuzEntity, SensorEntity):
@@ -71,12 +74,7 @@ class LazuzNextReservationSensor(LazuzEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         items = _upcoming(self.coordinator)
-        if not items:
-            return None
-        start = reservation_start(items[0])
-        if start and start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-        return start
+        return reservation_start(items[0]) if items else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -84,8 +82,6 @@ class LazuzNextReservationSensor(LazuzEntity, SensorEntity):
         if not items:
             return {}
         cancel_until = reservation_cancel_until(items[0])
-        if cancel_until is not None and cancel_until.tzinfo is None:
-            cancel_until = cancel_until.replace(tzinfo=timezone.utc)
         cancellable = (
             None if cancel_until is None else datetime.now(timezone.utc) < cancel_until
         )
@@ -93,5 +89,5 @@ class LazuzNextReservationSensor(LazuzEntity, SensorEntity):
             "title": reservation_title(items[0]),
             "cancel_until": cancel_until.isoformat() if cancel_until else None,
             "cancellable": cancellable,
-            "raw": items[0],
+            "raw": without_contact_details(items[0]),
         }
