@@ -27,6 +27,9 @@ from ._resolve import (
     _resolve_entry,
     _resolve_runtime,
     collect_wallets,
+    find_payment_request,
+    payment_summary,
+    reservation_summary,
 )
 from ._search import (
     _dedup_options,
@@ -37,8 +40,8 @@ from ._search import (
     search_known_clubs,
     search_nearby,
 )
-from .booking import get_manager, prepare_booking
-from .const import CONF_NOTIFY_SERVICE, DOMAIN
+from .booking import confirmation_service, get_manager, prepare_booking, request_open_door
+from .const import DOMAIN
 from .entity import account_label
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +53,7 @@ AZOR_CLUB_IDS = ("136", "137", "270")
 SERVICES = (
     "find_court", "query_availability", "query_reservations", "cancel_reservation",
     "open_door", "get_charging_url", "pay_reservation", "request_book",
-    "request_cancel", "confirm_request", "get_wallets", "query_standby",
+    "request_cancel", "get_wallets", "query_standby",
     "query_split_payment", "request_approve_payment", "request_reject_payment",
 )
 
@@ -136,22 +139,30 @@ def async_register_services(hass: HomeAssistant) -> None:
         )
         return {"slots": slots}
 
-    async def _cancel_reservation(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
-        await rt.client.async_cancel_reservation(call.data["res_id"])
-
-    async def _open_door(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
-        await rt.client.async_open_door(call.data["club_id"], call.data.get("res_id"))
+    async def _open_door(call: ServiceCall) -> ServiceResponse:
+        """Create a door-opening REQUEST — opens nothing until the owner taps Confirm."""
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        return await request_open_door(
+            hass, entry, call.data["club_id"], call.data.get("res_id"),
+            dry_run=bool(call.data.get("dry_run", False)))
 
     async def _get_charging_url(call: ServiceCall) -> ServiceResponse:
         rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
         url = await rt.client.async_get_charging_url(call.data.get("club_id", "15"))
         return {"result": url}
 
-    async def _pay_reservation(call: ServiceCall) -> None:
-        rt = _resolve_runtime(hass, call.data.get("account"), require_explicit=True)
-        await rt.client.async_pay_reservation(call.data["res_id"], call.data.get("ticket_credit"))
+    async def _pay_reservation(call: ServiceCall) -> ServiceResponse:
+        """Create a payment REQUEST — pays nothing until the owner taps Confirm."""
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        res_id = call.data["res_id"]
+        return await get_manager(hass).async_create_request(
+            action="pay", entry_id=entry.entry_id,
+            params={"res_id": res_id, "ticket_credit": call.data.get("ticket_credit")},
+            summary=f"לשלם על הזמנה? (חשבון: {label})\n{reservation_summary(entry, res_id)}",
+            dry_run=bool(call.data.get("dry_run", False)),
+            notify_service=confirmation_service(entry),
+        )
 
     async def _query_reservations(call: ServiceCall) -> ServiceResponse:
         """All upcoming reservations across every account, each tagged by owner.
@@ -257,8 +268,9 @@ def async_register_services(hass: HomeAssistant) -> None:
         """
         entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
         label = account_label(entry) or entry.title
-        summary = f"לאשר ולשלם בקשת תשלום? (חשבון: {label})"
-        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        notify_service = confirmation_service(entry, call.data.get("notify_target"))
+        row = await find_payment_request(entry, call.data["payment_request"])
+        summary = f"לאשר ולשלם בקשת תשלום? (חשבון: {label})\n{payment_summary(row)}"
         return await get_manager(hass).async_create_request(
             action="approve_payment", entry_id=entry.entry_id,
             params={"payment_request": call.data["payment_request"]}, summary=summary,
@@ -271,8 +283,9 @@ def async_register_services(hass: HomeAssistant) -> None:
         """
         entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
         label = account_label(entry) or entry.title
-        summary = f"לדחות בקשת תשלום? (חשבון: {label})"
-        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        notify_service = confirmation_service(entry, call.data.get("notify_target"))
+        row = await find_payment_request(entry, call.data["payment_id"])
+        summary = f"לדחות בקשת תשלום? (חשבון: {label})\n{payment_summary(row)}"
         return await get_manager(hass).async_create_request(
             action="reject_payment", entry_id=entry.entry_id,
             params={"payment_id": call.data["payment_id"]}, summary=summary,
@@ -289,7 +302,9 @@ def async_register_services(hass: HomeAssistant) -> None:
         entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
         label = account_label(entry) or entry.title
         sport = call.data.get("sport") or "מגרש"
-        club = call.data.get("club_name") or call.data.get("club_id")
+        # The name is the caller's text; the id is what gets booked, so show both.
+        club_id = call.data["club_id"]
+        club = f"{call.data['club_name']} (מס' {club_id})" if call.data.get("club_name") else f"מועדון {club_id}"
         date = call.data["date"]
         tstart = call.data["time"]
         summary = f"להזמין {sport} ב-{club}, {date} בשעה {tstart}? (חשבון: {label})"
@@ -310,7 +325,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         # Fill the runtime-sourced values in the app's own pattern (reads only:
         # user id, concrete court_id, charging default, cancellation window,
         # check-price). Never books.
+        notify_service = confirmation_service(entry, call.data.get("notify_target"))
         params = await prepare_booking(entry, params)
+        price = params.get("price")
+        summary += f"\nמחיר: {price} ₪" if price not in (None, "") else "\nמחיר: לא ידוע"
         # Show the cancellation policy up front, as the app does before booking.
         hours = params.get("cancelation_hours")
         deadline = cancel_by_time(date, tstart, hours)
@@ -318,7 +336,6 @@ def async_register_services(hass: HomeAssistant) -> None:
             summary += f"\nניתן יהיה לבטל עד {deadline:%d/%m %H:%M}"
             if hours:
                 summary += f" (עד {hours} שעות לפני)"
-        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
         return await get_manager(hass).async_create_request(
             action="book", entry_id=entry.entry_id, params=params, summary=summary,
             dry_run=bool(call.data.get("dry_run", True)), notify_service=notify_service,
@@ -331,10 +348,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         """
         entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
         label = account_label(entry) or entry.title
-        summary = f"לבטל הזמנה? (חשבון: {label})"
         # Show the cancel-by deadline, read from the reservation itself (the app's
         # own cancel_until field) — a warning if the window has already passed.
         res_id = str(call.data["res_id"])
+        summary = f"לבטל הזמנה? (חשבון: {label})\n{reservation_summary(entry, res_id)}"
         deadline = _reservation_deadline(entry, res_id)
         if deadline is not None:
             local = dt_util.as_local(deadline)
@@ -342,7 +359,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 summary += f"\nניתן לבטל עד {local:%d/%m %H:%M}"
             else:
                 summary += f"\n⚠️ חלון הביטול עבר ({local:%d/%m %H:%M})"
-        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        notify_service = confirmation_service(entry, call.data.get("notify_target"))
         # The app sends refundToCreditCard with every cancel (default on = to the
         # card). Carry the user's choice through; default True to match the app.
         refund_to_credit_card = bool(call.data.get("refund_to_credit_card", True))
@@ -355,14 +372,6 @@ def async_register_services(hass: HomeAssistant) -> None:
             summary=summary,
             dry_run=bool(call.data.get("dry_run", False)), notify_service=notify_service,
         )
-
-    async def _confirm_request(call: ServiceCall) -> ServiceResponse:
-        """Execute a pending request by id (for a dashboard confirm button).
-
-        Not exposed to the assistant; the normal path is the phone-tap action.
-        """
-        result = await get_manager(hass).async_confirm(call.data["request_id"])
-        return {"result": result}
 
     reg = hass.services.async_register
     reg(DOMAIN, "find_court", _find_court, schema=vol.Schema({
@@ -382,17 +391,27 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Required("club_id"): cv.string, vol.Required("date"): cv.string,
         vol.Optional("duration"): cv.string, vol.Optional("court_type"): cv.string,
     }), supports_response=SupportsResponse.ONLY)
-    reg(DOMAIN, "cancel_reservation", _cancel_reservation,
-        schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("account"): cv.string}))
+    cancel_schema = vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Required("res_id"): cv.string,
+        vol.Optional("refund_to_credit_card"): cv.boolean,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    })
+    # The older name of request_cancel: the same request, the same phone tap.
+    reg(DOMAIN, "cancel_reservation", _request_cancel, schema=cancel_schema,
+        supports_response=SupportsResponse.OPTIONAL)
     reg(DOMAIN, "open_door", _open_door,
         schema=vol.Schema({vol.Required("club_id"): cv.string, vol.Optional("res_id"): cv.string,
-                           vol.Optional("account"): cv.string}))
+                           vol.Optional("account"): cv.string, vol.Optional("dry_run"): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL)
     reg(DOMAIN, "get_charging_url", _get_charging_url,
         schema=vol.Schema({vol.Optional("club_id"): cv.string, vol.Optional("account"): cv.string}),
         supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "pay_reservation", _pay_reservation,
         schema=vol.Schema({vol.Required("res_id"): cv.string, vol.Optional("ticket_credit"): cv.string,
-                           vol.Optional("account"): cv.string}))
+                           vol.Optional("account"): cv.string, vol.Optional("dry_run"): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL)
     reg(DOMAIN, "query_reservations", _query_reservations, schema=vol.Schema({
         vol.Optional("account"): cv.string, vol.Optional("include_past"): cv.boolean,
     }), supports_response=SupportsResponse.ONLY)
@@ -436,13 +455,5 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("dry_run"): cv.boolean,
         vol.Optional("notify_target"): cv.string,
     }), supports_response=SupportsResponse.OPTIONAL)
-    reg(DOMAIN, "request_cancel", _request_cancel, schema=vol.Schema({
-        vol.Optional("account"): cv.string,
-        vol.Required("res_id"): cv.string,
-        vol.Optional("refund_to_credit_card"): cv.boolean,
-        vol.Optional("dry_run"): cv.boolean,
-        vol.Optional("notify_target"): cv.string,
-    }), supports_response=SupportsResponse.OPTIONAL)
-    reg(DOMAIN, "confirm_request", _confirm_request, schema=vol.Schema({
-        vol.Required("request_id"): cv.string,
-    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "request_cancel", _request_cancel, schema=cancel_schema,
+        supports_response=SupportsResponse.OPTIONAL)

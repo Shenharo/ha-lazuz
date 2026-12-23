@@ -1,4 +1,4 @@
-"""Lazuz buttons (door open). Pressing performs a real-world action."""
+"""Lazuz buttons (door open). Pressing asks the account owner's phone to confirm."""
 from __future__ import annotations
 
 PARALLEL_UPDATES = 1
@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LazuzConfigEntry
+from .booking import request_open_door
 from .entity import LazuzEntity
 
 
@@ -26,4 +27,4 @@ class LazuzOpenDoorButton(LazuzEntity, ButtonEntity):
         return f"{self.coordinator.entry.entry_id}_open_door"
 
     async def async_press(self) -> None:
-        await self.coordinator.client.async_open_door(self.coordinator.club_id)
+        await request_open_door(self.hass, self.coordinator.entry, self.coordinator.club_id)

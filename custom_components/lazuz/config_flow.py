@@ -13,8 +13,9 @@ from homeassistant.config_entries import (
     OptionsFlow,
     ConfigEntry,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from .api import LazuzApiError, LazuzAuthError, LazuzClient, normalize_phone_il
 from .const import (
@@ -35,6 +36,46 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+NOTIFY = "notify"
+
+
+def _phones(hass: HomeAssistant) -> list[str]:
+    """Phones with the companion app: the only targets that can show Confirm buttons."""
+    return sorted(
+        f"{NOTIFY}.{name}"
+        for name in hass.services.async_services_for_domain(NOTIFY)
+        if name.startswith("mobile_app_")
+    )
+
+
+def _notify_field(hass: HomeAssistant, current: str = "") -> dict[Any, Any]:
+    """The form field for the phone that confirms this account's actions.
+
+    Required as soon as there is a phone to choose. Without one, the account can
+    still be added to see courts and reservations.
+    """
+    phones = _phones(hass)
+    # Preselect only what is already set: with several phones, guessing could send
+    # one person's confirmations to another.
+    default = {"default": current} if current else {}
+    marker = vol.Required if phones else vol.Optional
+    return {
+        marker(CONF_NOTIFY_SERVICE, **default): SelectSelector(SelectSelectorConfig(
+            options=phones, custom_value=True, mode=SelectSelectorMode.DROPDOWN,
+        ))
+    }
+
+
+def _check_notify(hass: HomeAssistant, value: Any) -> tuple[str, dict[str, str]]:
+    """The service as ``notify.<name>``, and a form error when it cannot be used."""
+    name = str(value or "").strip().removeprefix(f"{NOTIFY}.")
+    if not name:
+        return "", {CONF_NOTIFY_SERVICE: "notify_required"} if _phones(hass) else {}
+    if not hass.services.has_service(NOTIFY, name):
+        return f"{NOTIFY}.{name}", {CONF_NOTIFY_SERVICE: "notify_not_found"}
+    return f"{NOTIFY}.{name}", {}
+
+
 class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
     """Two-step SMS login: phone -> request SMS -> code -> verify. Supports reauth."""
 
@@ -45,6 +86,7 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         self._phone: str | None = None
         self._name: str | None = None
         self._device_id: str | None = None
+        self._notify_service: str = ""
         self._client: LazuzClient | None = None
         self._reauth_entry: ConfigEntry | None = None
 
@@ -72,10 +114,12 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._phone = normalize_phone_il(str(user_input[CONF_PHONE]))
             self._name = str(user_input.get(CONF_NAME, "")).strip()
+            # Checked before the SMS goes out, so a mistake here does not cost a code.
+            self._notify_service, errors = _check_notify(self.hass, user_input.get(CONF_NOTIFY_SERVICE))
             if not self._name:
                 # The server splits user.name on verification, so it must be set.
                 errors["base"] = "name_required"
-            else:
+            if not errors:
                 self._device_id = self._device_id or uuid.uuid4().hex
                 self._client = self._new_client()
                 errors = await self._send_sms()
@@ -85,7 +129,10 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema({
             vol.Required(CONF_PHONE): str,
             vol.Required(CONF_NAME): str,
+            **_notify_field(self.hass),
         })
+        # Keep what was typed when the form comes back with an error.
+        schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     async def async_step_sms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -125,7 +172,10 @@ class LazuzConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 await self.async_set_unique_id(self._phone)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=f"Lazuz ({label or self._phone})", data=data)
+                return self.async_create_entry(
+                    title=f"Lazuz ({label or self._phone})", data=data,
+                    options={CONF_NOTIFY_SERVICE: self._notify_service} if self._notify_service else {},
+                )
 
         return self.async_show_form(
             step_id="sms", data_schema=vol.Schema({vol.Required(CONF_CODE): str}), errors=errors
@@ -164,8 +214,11 @@ class LazuzOptionsFlow(OptionsFlow):
     """Options: per-account label, preferred club id, and the confirmation notify service."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            notify, errors = _check_notify(self.hass, user_input.get(CONF_NOTIFY_SERVICE))
+            if not errors:
+                return self.async_create_entry(title="", data={**user_input, CONF_NOTIFY_SERVICE: notify})
         current_club = self.config_entry.options.get(CONF_CLUB_ID, "")
         current_label = (self.config_entry.options.get(CONF_LABEL)
                          or self.config_entry.data.get(CONF_LABEL) or "")
@@ -175,6 +228,7 @@ class LazuzOptionsFlow(OptionsFlow):
             data_schema=vol.Schema({
                 vol.Optional(CONF_LABEL, default=current_label): str,
                 vol.Optional(CONF_CLUB_ID, default=current_club): str,
-                vol.Optional(CONF_NOTIFY_SERVICE, default=current_notify): str,
+                **_notify_field(self.hass, current_notify),
             }),
+            errors=errors,
         )

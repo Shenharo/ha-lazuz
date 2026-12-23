@@ -52,6 +52,16 @@ def _client() -> SimpleNamespace:
     )
 
 
+def _token(mgr: booking.LazuzBookingManager, out: dict) -> str:
+    """The confirmation token, which only the notification carries."""
+    return mgr._pending[out["request_id"]].confirm_token
+
+
+async def _tap(mgr: booking.LazuzBookingManager, out: dict, action: str = ACTION_CONFIRM) -> None:
+    """The owner's tap on the notification."""
+    await mgr._on_action(SimpleNamespace(data={"action": f"{action}_{_token(mgr, out)}"}))
+
+
 # ---- build_reservation_payload (nested shape, verified vs the app) -------
 def test_build_payload_is_nested_with_four_top_keys():
     p = booking.build_reservation_payload({
@@ -122,10 +132,11 @@ async def test_request_fires_confirm_and_dismiss_actions():
     assert domain == "notify"
     assert service == "mobile_app_phone"  # "notify." prefix stripped
     actions = payload["data"]["actions"]
-    rid = out["request_id"]
+    token = _token(mgr, out)
     labels = {a["action"] for a in actions}
-    assert f"{ACTION_CONFIRM}_{rid}" in labels
-    assert f"{ACTION_DISMISS}_{rid}" in labels
+    assert labels == {f"{ACTION_CONFIRM}_{token}", f"{ACTION_DISMISS}_{token}"}
+    # Whoever made the request must not be able to confirm it.
+    assert token not in str(out)
 
 
 # ---- confirm / dismiss / expiry via the event path -----------------------
@@ -141,8 +152,8 @@ async def test_phone_confirm_executes_cancel_on_its_own_account():
         action="cancel", entry_id="E1", params={"res_id": "R9"},
         summary="cancel?", dry_run=False, notify_service="notify.x",
     )
-    await mgr._on_action(SimpleNamespace(data={"action": f"{ACTION_CONFIRM}_{out['request_id']}"}))
-    client.async_cancel_reservation.assert_awaited_once_with("R9")
+    await _tap(mgr, out)
+    client.async_cancel_reservation.assert_awaited_once_with("R9", True)
     # the OTHER account's token is never touched
     other.async_cancel_reservation.assert_not_called()
     assert mgr.pending_count == 0
@@ -158,7 +169,7 @@ async def test_dismiss_executes_nothing():
         action="cancel", entry_id="E1", params={"res_id": "R9"},
         summary="cancel?", dry_run=False, notify_service="notify.x",
     )
-    await mgr._on_action(SimpleNamespace(data={"action": f"{ACTION_DISMISS}_{out['request_id']}"}))
+    await _tap(mgr, out, ACTION_DISMISS)
     client.async_cancel_reservation.assert_not_called()
     assert mgr.pending_count == 0
 
@@ -189,8 +200,8 @@ async def test_book_dry_run_confirmed_posts_nothing():
         params={"club_id": "5", "court_id": "7", "date": "2026-12-26", "start_time": "20:00"},
         summary="book?", dry_run=True, notify_service="notify.x",
     )
-    res = await mgr.async_confirm(out["request_id"])
-    assert res["dry_run"] is True and "would_send" in res
+    await _tap(mgr, out)
+    assert mgr.pending_count == 0
     client.async_create_reservation.assert_not_called()
 
 
@@ -208,7 +219,7 @@ async def test_book_real_incomplete_is_refused_not_sent():
         summary="book?", dry_run=False, notify_service="notify.x",
     )
     with pytest.raises(HomeAssistantError):
-        await mgr.async_confirm(out["request_id"])
+        await _tap(mgr, out)
     client.async_create_reservation.assert_not_called()
 
 
@@ -228,7 +239,7 @@ async def test_book_real_complete_posts_nested_payload():
         action="book", entry_id="E1", params=params,
         summary="book?", dry_run=False, notify_service="notify.x",
     )
-    await mgr.async_confirm(out["request_id"])
+    await _tap(mgr, out)
     client.async_create_reservation.assert_awaited_once()
     body = client.async_create_reservation.call_args[0][0]
     assert set(body) == {"reservation", "ticketCredit", "chargingDetails", "partners"}
@@ -238,14 +249,8 @@ async def test_book_real_complete_posts_nested_payload():
 
 
 @pytest.mark.asyncio
-async def test_confirm_unknown_id_raises():
-    mgr = booking.LazuzBookingManager(_FakeHass())
-    with pytest.raises(HomeAssistantError):
-        await mgr.async_confirm("does-not-exist")
-
-
-@pytest.mark.asyncio
-async def test_confirm_expired_raises_and_does_not_execute():
+async def test_request_id_does_not_confirm():
+    """The id the caller gets back is not a key to the action."""
     hass = _FakeHass()
     client = _client()
     hass.set_entry("E1", client)
@@ -254,10 +259,58 @@ async def test_confirm_expired_raises_and_does_not_execute():
         action="cancel", entry_id="E1", params={"res_id": "R9"},
         summary="c", dry_run=False, notify_service="notify.x",
     )
-    mgr._pending[out["request_id"]].expires = time.time() - 1
-    with pytest.raises(HomeAssistantError):
-        await mgr.async_confirm(out["request_id"])
+    await mgr._on_action(SimpleNamespace(data={"action": f"{ACTION_CONFIRM}_{out['request_id']}"}))
     client.async_cancel_reservation.assert_not_called()
+    assert mgr.pending_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "params"), [
+    ("cancel", {"res_id": "R9"}), ("pay", {"res_id": "R9"}), ("open_door", {"club_id": "5"}),
+    ("approve_payment", {"payment_request": "P1"}), ("reject_payment", {"payment_id": "P1"}),
+    ("book", {"club_id": "5"}),
+])
+async def test_dry_run_never_acts(action, params):
+    hass = _FakeHass()
+    client = AsyncMock()
+    hass.set_entry("E1", client)
+    mgr = booking.LazuzBookingManager(hass)
+    out = await mgr.async_create_request(
+        action=action, entry_id="E1", params=params,
+        summary="s", dry_run=True, notify_service="notify.x",
+    )
+    assert "ניסיון" in hass.services.async_call.call_args[0][2]["message"]
+    await _tap(mgr, out)
+    assert client.mock_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "params", "method", "args"), [
+    ("pay", {"res_id": "R9", "ticket_credit": None}, "async_pay_reservation", ("R9", None)),
+    ("open_door", {"club_id": "5", "res_id": None}, "async_open_door", ("5", None)),
+])
+async def test_pay_and_door_run_only_after_the_tap(action, params, method, args):
+    hass = _FakeHass()
+    client = AsyncMock()
+    hass.set_entry("E1", client)
+    mgr = booking.LazuzBookingManager(hass)
+    out = await mgr.async_create_request(
+        action=action, entry_id="E1", params=params,
+        summary="s", dry_run=False, notify_service="notify.x",
+    )
+    assert client.mock_calls == []
+    await _tap(mgr, out)
+    getattr(client, method).assert_awaited_once_with(*args)
+
+
+def test_confirmation_goes_only_to_the_configured_service():
+    entry = SimpleNamespace(options={"notify_service": "notify.owner"})
+    assert booking.confirmation_service(entry) == "notify.owner"
+    assert booking.confirmation_service(entry, "owner") == "notify.owner"
+    with pytest.raises(HomeAssistantError):
+        booking.confirmation_service(entry, "notify.someone_else")
+    # Not configured: the caller's choice is not a substitute.
+    assert booking.confirmation_service(SimpleNamespace(options={}), "notify.x") is None
 
 
 @pytest.mark.asyncio
@@ -271,7 +324,7 @@ async def test_expired_event_confirm_does_not_execute():
         summary="c", dry_run=False, notify_service="notify.x",
     )
     mgr._pending[out["request_id"]].expires = time.time() - 1
-    await mgr._on_action(SimpleNamespace(data={"action": f"{ACTION_CONFIRM}_{out['request_id']}"}))
+    await _tap(mgr, out)
     client.async_cancel_reservation.assert_not_called()
     assert mgr.pending_count == 0
 
@@ -332,6 +385,7 @@ def _entry_with_client(user_id=99, slots=None, settings=None, price_resp=None):
         async_booking_settings=AsyncMock(
             return_value=settings or {"paymentOptions": [{"chargingTypeId": 7, "is_paid_reservation": False}]}),
         async_club_settings=AsyncMock(return_value={"cancelation_time": 24}),
+        async_get_payment_options=AsyncMock(return_value={"data": {"creditCard": True}}),
         async_check_price=AsyncMock(return_value=price_resp or {"price": 35, "fullPrice": 40}),
     )
     return SimpleNamespace(
@@ -351,11 +405,11 @@ async def test_prepare_booking_fills_runtime_values_and_satisfies_guard():
     assert p["court_id"] == 501
     assert p["start_date"] == "2026-12-22" and p["end_date"] == "2026-12-22"
     assert p["end_time"] == "21:00"
-    assert p["chargingTypeId"] == 7
+    # How to pay is the owner's choice, never filled in for them.
+    assert "chargingTypeId" not in p
     assert p["cancelation_hours"] == 24
     assert p["price"] == 35
-    # with the user/club choices supplied, the body is now complete
-    assert booking._missing_for_real_booking(p) == []
+    assert booking._missing_for_real_booking(p) == ["chargingTypeId"]
 
 
 @pytest.mark.asyncio
@@ -364,6 +418,7 @@ async def test_prepare_booking_is_soft_on_api_errors():
         async_available_slots=AsyncMock(side_effect=LazuzApiError("x")),
         async_booking_settings=AsyncMock(side_effect=LazuzApiError("x")),
         async_club_settings=AsyncMock(side_effect=LazuzApiError("x")),
+        async_get_payment_options=AsyncMock(side_effect=LazuzApiError("x")),
         async_check_price=AsyncMock(side_effect=LazuzApiError("x")),
     )
     entry = SimpleNamespace(data={CONF_USER: {"user_id": 5}},

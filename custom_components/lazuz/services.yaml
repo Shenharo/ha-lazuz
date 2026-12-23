@@ -98,7 +98,7 @@ query_availability:
     court_type: {name: Court type id, required: false, selector: {text: }}
 cancel_reservation:
   name: Cancel reservation
-  description: "Cancel one of the user's reservations (irreversible)."
+  description: "Same as request_cancel: asks the account owner's phone, and cancels only if they tap Confirm."
   fields:
     res_id: {name: Reservation ID, required: true, selector: {text: }}
     account:
@@ -110,7 +110,7 @@ cancel_reservation:
       selector: {text: }
 open_door:
   name: Open door
-  description: "PHYSICAL ACTION: opens a club door via the access controller."
+  description: "Asks the account owner's phone, and opens the club door only if they tap Confirm."
   fields:
     club_id: {name: Club ID, required: true, selector: {text: }}
     res_id: {name: Reservation ID, required: false, selector: {text: }}
@@ -121,6 +121,11 @@ open_door:
         who made the reservation). Omit when only one account is configured.
       required: false
       selector: {text: }
+    dry_run:
+      name: Dry run
+      description: If true, a confirmed request does nothing (test only). Default false.
+      required: false
+      selector: {boolean: }
 get_charging_url:
   name: Get charging/payment URL
   description: Fetch the payment redirect URL for a club (read-only).
@@ -135,7 +140,7 @@ get_charging_url:
       selector: {text: }
 pay_reservation:
   name: Pay reservation
-  description: "MOVES MONEY: pays for a reservation with the saved payment method."
+  description: "Asks the account owner's phone, and pays with the saved payment method only if they tap Confirm."
   fields:
     res_id: {name: Reservation ID, required: true, selector: {text: }}
     ticket_credit: {name: Ticket credit, required: false, selector: {text: }}
@@ -146,6 +151,11 @@ pay_reservation:
         who made the reservation). Omit when only one account is configured.
       required: false
       selector: {text: }
+    dry_run:
+      name: Dry run
+      description: If true, a confirmed request does nothing (test only). Default false.
+      required: false
+      selector: {boolean: }
 query_reservations:
   name: Reservations (all accounts)
   description: >-
@@ -309,8 +319,8 @@ request_book:
       selector: {boolean: }
     notify_target:
       name: Notify service
-      description: notify.* service to send the confirmation to (overrides the account's
-        configured notify service).
+      description: Leave empty. Confirmations go only to the notify service set in the
+        account's options; naming a different one is refused.
       required: false
       selector: {text: }
 request_cancel:
@@ -340,13 +350,7 @@ request_cancel:
       selector: {boolean: }
     notify_target:
       name: Notify service
-      description: notify.* service to send the confirmation to.
+      description: Leave empty. Confirmations go only to the notify service set in the
+        account's options; naming a different one is refused.
       required: false
       selector: {text: }
-confirm_request:
-  name: Confirm a pending request
-  description: >-
-    Execute a pending booking/cancellation request by id (for a dashboard Confirm
-    button). The usual path is tapping the phone notification; not for assistant use.
-  fields:
-    request_id: {name: Request ID, required: true, selector: {text: }}
