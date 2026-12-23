@@ -91,6 +91,23 @@ def test_match_by_phone_last_digits():
     assert _resolve_entry(hass, "0099", require_explicit=True) is b
 
 
+@pytest.mark.parametrize("short", ["9", "99", "099"])
+def test_too_few_phone_digits_match_nobody(short):
+    a = _entry("E1", name="Alpha", label="alpha", phone="+972500000011")
+    b = _entry("E2", name="Beta", label="beta", phone="+972500000099")
+    with pytest.raises(HomeAssistantError):
+        _resolve_entry(_hass([a, b]), short, require_explicit=True)
+
+
+def test_ambiguous_account_is_refused():
+    a = _entry("E1", name="Alpha One", phone="+972500000099")
+    b = _entry("E2", name="Alpha Two", phone="+972510000099")
+    hass = _hass([a, b])
+    for wanted in ("alpha", "0099"):
+        with pytest.raises(HomeAssistantError, match="more than one"):
+            _resolve_entry(hass, wanted, require_explicit=True)
+
+
 def test_unknown_account_raises():
     a = _entry("E1", name="Alpha", label="alpha")
     hass = _hass([a])

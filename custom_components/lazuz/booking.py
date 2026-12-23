@@ -1,20 +1,25 @@
 """Confirmation-gated booking and cancellation for Lazuz.
 
 Booking and cancelling move money and are hard to undo, so neither is ever
-performed by a bare service call or by the assistant. Instead ``request_book`` /
-``request_cancel`` fire an actionable push notification to the account owner's
-phone; ONLY their tap on "Confirm", and only within a few minutes, executes the
-action. This mirrors the app's own "you tap to book" flow and keeps the
-assistant (and any automation) unable to spend money on its own.
+performed by a bare service call or by the assistant. The same goes for paying
+and for opening a door. Every such service fires an actionable push notification
+to the account owner's phone; ONLY their tap on "Confirm", and only within a few
+minutes, executes the action. This mirrors the app's own "you tap to book" flow
+and keeps the assistant (and any automation) unable to spend money on its own.
+
+The tap is recognised by a one-time token that exists only in the notification.
+It is never returned to the caller, so whoever creates a request cannot also
+confirm it.
 
 Nothing here logs reservation ids, names, phones or tokens.
 """
 from __future__ import annotations
 
 import logging
+import secrets
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
@@ -28,11 +33,13 @@ from ._parse import cancelation_hours
 from .const import (
     ACTION_CONFIRM,
     ACTION_DISMISS,
+    CONF_NOTIFY_SERVICE,
     CONF_USER,
     DOMAIN,
     EVENT_MOBILE_APP_NOTIFICATION_ACTION,
     REQUEST_TTL,
 )
+from .entity import account_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,12 +51,14 @@ class PendingAction:
     """One booking/cancellation awaiting the user's phone confirmation."""
 
     request_id: str
-    action: str          # "book" | "cancel" | "approve_payment" | "reject_payment"
+    action: str          # "book" | "cancel" | "pay" | "open_door" | "approve_payment" | "reject_payment"
     entry_id: str        # which account acts (its token is the only one used)
     params: dict[str, Any]
     summary: str
     dry_run: bool
     expires: float       # unix seconds
+    # Known only to the notification; never returned, logged or shown.
+    confirm_token: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
 
 
 # Values a real (non-dry-run) booking body must carry to be valid. The structure
@@ -348,7 +357,7 @@ class LazuzBookingManager:
         if not notify_service:
             raise HomeAssistantError(
                 "No notify service is configured for Lazuz confirmations. Set one "
-                "in the integration's options, or pass 'notify_target'."
+                "in this account's options (Settings > Devices & Services > Lazuz)."
             )
         request_id = uuid.uuid4().hex
         req = PendingAction(
@@ -379,13 +388,13 @@ class LazuzBookingManager:
         service = notify_service.split(".", 1)[-1]  # accept "notify.x" or "x"
         payload: dict[str, Any] = {
             "title": "Lazuz",
-            "message": req.summary,
+            "message": f"[הרצת ניסיון] {req.summary}" if req.dry_run else req.summary,
             "data": {
                 "tag": f"lazuz_{req.request_id}",
                 "actions": [
-                    {"action": f"{ACTION_CONFIRM}_{req.request_id}",
+                    {"action": f"{ACTION_CONFIRM}_{req.confirm_token}",
                      "title": "אשר", "authenticationRequired": True},
-                    {"action": f"{ACTION_DISMISS}_{req.request_id}",
+                    {"action": f"{ACTION_DISMISS}_{req.confirm_token}",
                      "title": "בטל", "destructive": True},
                 ],
             },
@@ -397,9 +406,17 @@ class LazuzBookingManager:
         self._pending.pop(request_id, None)
         self._timers.pop(request_id, None)
 
-    def _take(self, request_id: str) -> PendingAction | None:
-        req = self._pending.pop(request_id, None)
-        cancel = self._timers.pop(request_id, None)
+    def _take(self, token: str) -> PendingAction | None:
+        """Consume the pending request this confirmation token belongs to."""
+        req = next(
+            (r for r in self._pending.values()
+             if secrets.compare_digest(r.confirm_token.encode(), token.encode())),
+            None,
+        )
+        if req is None:
+            return None
+        self._pending.pop(req.request_id, None)
+        cancel = self._timers.pop(req.request_id, None)
         if cancel:
             cancel()
         return req
@@ -423,15 +440,6 @@ class LazuzBookingManager:
             return
         await self.async_execute(req)
 
-    async def async_confirm(self, request_id: str) -> Any:
-        """Execute a pending request by id (manual/dashboard confirm; also tests)."""
-        req = self._take(request_id)
-        if req is None:
-            raise HomeAssistantError("No pending Lazuz request with that id (it may have expired)")
-        if req.expires < time.time():
-            raise HomeAssistantError("That Lazuz request has expired")
-        return await self.async_execute(req)
-
     async def async_execute(self, req: PendingAction) -> Any:
         """Run a confirmed request against ONLY its own account's token."""
         entry = self.hass.config_entries.async_get_entry(req.entry_id)
@@ -440,6 +448,11 @@ class LazuzBookingManager:
                 "Confirmed Lazuz %s skipped: its account is no longer loaded", req.action
             )
             return None
+        if req.dry_run:
+            # Checked once, before any action, so no action can forget it.
+            _LOGGER.info("Lazuz DRY-RUN %s confirmed — nothing was done", req.action)
+            would_send = build_reservation_payload(req.params) if req.action == "book" else req.params
+            return {"dry_run": True, "action": req.action, "would_send": would_send}
         client = entry.runtime_data.client
         if req.action == "cancel":
             result = await client.async_cancel_reservation(
@@ -450,18 +463,21 @@ class LazuzBookingManager:
             result = await client.async_reject_payment_request(req.params["payment_id"])
             _LOGGER.info("Lazuz payment request rejected after user confirmation")
             return result
+        if req.action == "pay":
+            result = await client.async_pay_reservation(
+                req.params["res_id"], req.params.get("ticket_credit"))
+            _LOGGER.info("Lazuz reservation PAID after user confirmation")
+            return result
+        if req.action == "open_door":
+            result = await client.async_open_door(req.params["club_id"], req.params.get("res_id"))
+            _LOGGER.info("Lazuz door opened after user confirmation")
+            return result
         if req.action == "approve_payment":
-            if req.dry_run:
-                _LOGGER.info("Lazuz DRY-RUN payment approval confirmed — nothing paid")
-                return {"dry_run": True, "would_approve": req.params.get("payment_request")}
             result = await client.async_approve_payment_request(req.params["payment_request"])
             _LOGGER.info("Lazuz payment request APPROVED (paid) after user confirmation")
             return result
         if req.action == "book":
             payload = build_reservation_payload(req.params)
-            if req.dry_run:
-                _LOGGER.info("Lazuz DRY-RUN booking confirmed — no reservation created")
-                return {"dry_run": True, "would_send": payload}
             missing = _missing_for_real_booking(req.params)
             if missing:
                 # Never send a real, money-moving booking with guessed/absent values.
@@ -477,6 +493,37 @@ class LazuzBookingManager:
             return result
         _LOGGER.warning("Unknown Lazuz pending action; ignored")
         return None
+
+
+def confirmation_service(entry: Any, requested: str | None = None) -> str | None:
+    """The notify service an account's confirmations go to.
+
+    Only the service set in the account's own options is ever used. A caller may
+    still name one, but naming a different one is refused: otherwise whoever makes
+    a request could send its confirmation to their own phone.
+    """
+    configured = str(entry.options.get(CONF_NOTIFY_SERVICE) or "").strip()
+    if not configured:
+        return None
+    if requested and requested.split(".", 1)[-1] != configured.split(".", 1)[-1]:
+        raise HomeAssistantError(
+            "Lazuz confirmations go only to the notify service set in the account's "
+            "options; 'notify_target' names a different one."
+        )
+    return configured
+
+
+async def request_open_door(
+    hass: HomeAssistant, entry: Any, club_id: Any, res_id: Any = None, *, dry_run: bool = False
+) -> dict[str, Any]:
+    """Ask the account's owner to confirm opening a club door (service and button)."""
+    label = account_label(entry) or entry.title
+    return await get_manager(hass).async_create_request(
+        action="open_door", entry_id=entry.entry_id,
+        params={"club_id": club_id, "res_id": res_id},
+        summary=f"לפתוח את הדלת במועדון {club_id}? (חשבון: {label})",
+        dry_run=dry_run, notify_service=confirmation_service(entry),
+    )
 
 
 def get_manager(hass: HomeAssistant) -> LazuzBookingManager:
