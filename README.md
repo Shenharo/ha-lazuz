@@ -30,8 +30,9 @@ Add the integration, choose the server (Production), enter your phone number, th
 Optional: open the integration's **Configure** to set a preferred club ID, which enables the
 door button and the "can open door" sensor.
 
-**Required for those actions:** in **Configure**, set each account's *Confirmation notify service*
-(for example `notify.mobile_app_my_phone`). Confirmations go only there; without it the actions are refused.
+The phone is chosen when the account is added, and can be changed later under **Configure**. Confirmations
+go only there. An account that was added before this setting existed needs it set once under **Configure**;
+until then those actions are refused.
 
 ## Notes
 - The integration refreshes its access token only when a request returns `401` (no background

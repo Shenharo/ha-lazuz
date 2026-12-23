@@ -6,7 +6,11 @@
         "description": "Choose the server and enter your Lazuz phone number and the name on your Lazuz account. A one-time SMS code will be sent to your phone.",
         "data": {
           "phone": "Phone number",
-          "name": "Name (as on your Lazuz account)"
+          "name": "Name (as on your Lazuz account)",
+          "notify_service": "Phone that confirms actions"
+        },
+        "data_description": {
+          "notify_service": "Booking, cancelling, paying and opening a door happen only after a tap on Confirm on this phone. Choose the account owner's own phone."
         }
       },
       "sms": {
@@ -27,7 +31,9 @@
       "name_required": "Enter the name on your Lazuz account.",
       "invalid_code": "The code was rejected.",
       "verify_failed": "Verification failed. Please try again.",
-      "unknown": "Unexpected error. See the logs."
+      "unknown": "Unexpected error. See the logs.",
+      "notify_required": "Choose the phone that will confirm this account's actions.",
+      "notify_not_found": "There is no such notify service in Home Assistant."
     },
     "abort": {
       "already_configured": "This phone number is already configured.",
@@ -42,9 +48,16 @@
         "data": {
           "label": "Account label",
           "club_id": "Preferred club ID",
-          "notify_service": "Confirmation notify service"
+          "notify_service": "Phone that confirms actions"
+        },
+        "data_description": {
+          "notify_service": "Booking, cancelling, paying and opening a door happen only after a tap on Confirm on this phone. Choose the account owner's own phone."
         }
       }
+    },
+    "error": {
+      "notify_required": "Choose the phone that will confirm this account's actions.",
+      "notify_not_found": "There is no such notify service in Home Assistant."
     }
   },
   "entity": {
