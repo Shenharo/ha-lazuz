@@ -39,6 +39,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> boo
     )
 
     def _persist_tokens(tokens: dict[str, Any]) -> None:
+        # A refreshed token is saved into entry.data. This fires the update
+        # listener below, but it must NOT reload the entry: a reload mid-request
+        # aborts an in-flight fetch, and when both accounts refresh at the same
+        # moment (e.g. both 401 on the hourly availability fetch) they would
+        # reload together and the refresh fails. The app just keeps the new
+        # token and carries on, so we do the same.
         hass.config_entries.async_update_entry(
             entry,
             data={**entry.data,
@@ -53,14 +59,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> boo
 
     entry.runtime_data = LazuzRuntimeData(client=client, coordinator=coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+
+    # Reload only when the user changes options (e.g. the preferred club), never
+    # on a token-data save. add_update_listener fires on any entry change and
+    # does not say which, so compare an options snapshot to tell them apart.
+    last_options = dict(entry.options)
+
+    async def _async_entry_updated(
+        hass: HomeAssistant, updated: LazuzConfigEntry
+    ) -> None:
+        nonlocal last_options
+        if not _options_changed(last_options, updated.options):
+            return
+        last_options = dict(updated.options)
+        await hass.config_entries.async_reload(updated.entry_id)
+
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     get_manager(hass).async_setup()
     async_register_services(hass)
     return True
 
 
-async def _async_reload(hass: HomeAssistant, entry: LazuzConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+def _options_changed(previous: Any, current: Any) -> bool:
+    """True when the entry's options differ, i.e. a user settings change.
+
+    A token refresh updates entry.data only and leaves options untouched, so
+    this returns False for a token save — and the update listener skips the
+    reload. Any real options change returns True and triggers one reload.
+    """
+    return dict(previous) != dict(current)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bool:
