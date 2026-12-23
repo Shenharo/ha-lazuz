@@ -254,7 +254,8 @@ async def test_get_reservation_time_left_hits_time_left_endpoint():
 
 @pytest.mark.asyncio
 async def test_get_standby_hits_standby_endpoint_with_club_and_window():
-    sess = _session_returning(_FakeResp(200, '{"status": true, "data": {"standby": []}}'))
+    # Real response shape (services/standby.dart): {status, data: [Standby...]}.
+    sess = _session_returning(_FakeResp(200, '{"status": true, "data": []}'))
     c = LazuzClient(sess, "https://x", access_token="AT")
     await c.async_get_standby("136", "2026-12-22", "2027-01-05")
     args = sess.request.call_args[0]

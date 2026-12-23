@@ -83,10 +83,15 @@ def test_without_private_drops_phone_email_keeps_name():
 
 
 def test_standby_entries_envelope_and_fields():
-    env = {"status": True, "data": {"standby": [
-        {"id": 77, "club_id": 136, "date": "2026-12-24", "start_time": "18:00:00",
-         "end_time": "19:00:00", "court_type": 1, "phone": "+972500000000"},
-    ]}}
+    # Real shape, from services/standby.dart: {status, data: [Standby...]} where
+    # data is the list itself; each row is Standby.fromJson with these exact keys
+    # (models/standby.dart Standby.fromJson): id, user_id, club_id, court_id,
+    # court_type, date, start_time, end_time.
+    env = {"status": True, "data": [
+        {"id": 77, "user_id": 700, "club_id": 136, "court_id": 632,
+         "court_type": 1, "date": "2026-12-24", "start_time": "18:00:00",
+         "end_time": "19:00:00"},
+    ]}
     rows = standby_entries(env)
     assert len(rows) == 1
     row = rows[0]
@@ -94,10 +99,10 @@ def test_standby_entries_envelope_and_fields():
     assert row["club_id"] == 136
     assert row["date"] == "2026-12-24"
     assert row["start_time"] == "18:00:00"
+    assert row["end_time"] == "19:00:00"
     assert row["court_type"] == 1
-    # raw is kept for inspection but scrubbed of contact details.
-    assert "phone" not in row["raw"]
-    assert standby_entries({"status": True, "data": {"standby": []}}) == []
+    assert row["raw"]["court_id"] == 632 and row["raw"]["user_id"] == 700
+    assert standby_entries({"status": True, "data": []}) == []
     assert standby_entries(None) == []
 
 
