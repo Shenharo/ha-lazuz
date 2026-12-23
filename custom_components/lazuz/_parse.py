@@ -289,11 +289,14 @@ def parse_users(payload: Any) -> dict[str, str]:
     return out
 
 
-_PRIVATE_KEYS = frozenset({"email", "phone", "mobile", "phoneNumber", "phone_number"})
+_PRIVATE_KEYS = frozenset({
+    "email", "phone", "mobile", "phoneNumber", "phone_number", "address",
+})
 
 
 def without_private(r: dict[str, Any]) -> dict[str, Any]:
-    """A row minus email/phone only (keeps the name the app shows for a player)."""
+    """A row minus contact details (email/phone/address); keeps the player name
+    the app itself shows."""
     return {k: v for k, v in r.items() if k not in _PRIVATE_KEYS}
 
 
@@ -326,8 +329,8 @@ _STANDBY_ID_KEYS = ("id", "standby_id", "standbyId", "_id")
 _STANDBY_CLUB_KEYS = ("club_id", "clubId")
 _STANDBY_DATE_KEYS = ("date", "start_date", "startDate")
 _STANDBY_COURT_KEYS = ("court_type", "courtType", "category", "court_id", "courtId")
-_PAID_KEYS = ("paid", "payed", "is_paid", "isPaid", "is_paid_reservation")
 _AMOUNT_KEYS = ("amount", "price", "share", "sum")
+_PR_ID_KEYS = ("id", "purchaseId", "_id")
 
 
 def standby_entries(payload: Any) -> list[dict[str, Any]]:
@@ -352,18 +355,31 @@ def standby_entries(payload: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def split_participants(payload: Any) -> list[dict[str, Any]]:
-    """Players of a split-payment reservation from a /client-app/reservation/
-    partners response. Shows each player's name (as the app does) and pay
-    status, never phone or email. Field mapping is best-effort until confirmed
-    against a real split-payment game; ``raw`` keeps the row minus email/phone.
+def payment_requests(payload: Any) -> list[dict[str, Any]]:
+    """Pending payment requests (split-payment "pay your share" and the like).
+
+    From a /client-app/user/subscription/payment/approve response, mapped from
+    the app's PaymentRequestModel (models/payment_request.dart): the player's
+    name (``name`` + ``lName``, as the app shows it), club, amount, instalments
+    and status. Phone, address and email are never kept; ``raw`` is the row
+    minus those. Envelope-aware via envelope_rows ({status, data:[...]}).
     """
     rows: list[dict[str, Any]] = []
     for r in envelope_rows(payload):
+        first = str(r.get("name") or "").strip()
+        last = str(r.get("lName") or "").strip()
+        player = (first + " " + last).strip() or None
         rows.append({
-            "name": user_display_name(r),
-            "paid": _first(r, _PAID_KEYS),
+            "request_id": _first(r, _PR_ID_KEYS),
+            "res_id": r.get("resId"),
+            "club_id": _first(r, _STANDBY_CLUB_KEYS),
+            "club_name": r.get("clubName"),
+            "title": r.get("resTitle") or r.get("courtTitle"),
+            "player": player,
             "amount": to_number(_first(r, _AMOUNT_KEYS)),
+            "single_price": to_number(r.get("singlePrice")),
+            "installments": r.get("numberOfPayment"),
+            "status": r.get("status"),
             "raw": without_private(r),
         })
     return rows

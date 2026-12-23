@@ -13,13 +13,10 @@ from homeassistant.util import dt as dt_util
 
 from .api import LazuzError
 from ._parse import (
-    active_reservations,
     cancel_by_time,
     has_payload_data,
-    reservation_start,
-    reservation_title,
+    payment_requests,
     safe_shape,
-    split_participants,
     standby_entries,
 )
 from ._resolve import (
@@ -54,7 +51,7 @@ SERVICES = (
     "find_court", "query_availability", "query_reservations", "cancel_reservation",
     "open_door", "get_charging_url", "pay_reservation", "request_book",
     "request_cancel", "confirm_request", "get_wallets", "query_standby",
-    "query_split_payment",
+    "query_split_payment", "request_approve_payment", "request_reject_payment",
 )
 
 
@@ -221,61 +218,66 @@ def async_register_services(hass: HomeAssistant) -> None:
         return cast("ServiceResponse", {"count": len(rows), "standby": rows, "errors": errors})
 
     async def _query_split_payment(call: ServiceCall) -> ServiceResponse:
-        """Split-payment games — read-only. Paying stays the user's own action.
+        """Pending payment requests (split-payment "pay your share" and the like),
+        read-only, on demand (no polling).
 
-        'Split payment' is a reservation flag (``splitPayment``); for each
-        upcoming reservation that has it, fetch the players and the time left to
-        pay, on demand (the app loads these when you open the reservation). No
-        payment is ever made here. Reads the already-fetched reservations, so it
-        adds only the per-game participant/time-left calls, and only for the
-        games that are actually split.
+        Mirrors the app's reservations screen, which lists these from
+        GET /client-app/user/subscription/payment/approve (getPaymentRequestes ->
+        Payment.getSubscriptionForApproval) as PaymentRequestModel rows. Approving
+        pays money and rejecting declines, so each is a SEPARATE confirmed action
+        (request_approve_payment / request_reject_payment) — never done here. Names
+        are shown as the app shows them; phone/address/email are never returned.
         """
         wanted = call.data.get("account")
         entries = [_resolve_entry(hass, wanted)] if wanted else _loaded_entries(hass)
-        games: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
         errors: list[str] = []
         for e in entries:
             label = account_label(e) or e.title
-            client = e.runtime_data.client
-            data = e.runtime_data.coordinator.data
-            reservations = (active_reservations(data.get("reservations"))
-                            + active_reservations(data.get("partner_reservations")))
-            for r in reservations:
-                if not r.get("splitPayment"):
-                    continue
-                rid = r.get("id") or r.get("reservation_id") or r.get("reservationId") or r.get("_id")
-                if rid is None:
-                    continue
-                rid = str(rid)
-                participants: list[dict[str, Any]] = []
-                try:
-                    payload = await client.async_get_reservation_partners(rid)
-                    participants = split_participants(payload)
-                    _LOGGER.debug("split participants res %s shape=%s rows=%d",
-                                  rid, safe_shape(payload), len(participants))
-                    if not participants and has_payload_data(payload):
-                        _LOGGER.warning(
-                            "split participants: res %s returned data but no rows; shape=%s",
-                            rid, safe_shape(payload))
-                except LazuzError as err:
-                    errors.append(f"{label}/{rid} participants: {err}")
-                time_left: Any = None
-                try:
-                    time_left = await client.async_get_reservation_time_left(
-                        rid, r.get("club_id") or r.get("clubId"))
-                    _LOGGER.debug("time-left res %s shape=%s", rid, safe_shape(time_left))
-                except LazuzError as err:
-                    errors.append(f"{label}/{rid} time-left: {err}")
-                start = reservation_start(r)
-                games.append({
-                    "account": label,
-                    "res_id": rid,
-                    "title": reservation_title(r),
-                    "start": start.isoformat() if start else None,
-                    "participants": participants,
-                    "time_left": time_left,
-                })
-        return cast("ServiceResponse", {"count": len(games), "split_payment": games, "errors": errors})
+            try:
+                payload = await e.runtime_data.client.async_get_payment_requests()
+            except LazuzError as err:
+                errors.append(f"{label}: {err}")
+                continue
+            parsed = payment_requests(payload)
+            _LOGGER.debug("payment-requests %s shape=%s rows=%d", label, safe_shape(payload), len(parsed))
+            if not parsed and has_payload_data(payload):
+                _LOGGER.warning(
+                    "payment-requests: %s returned data but no rows parsed; shape=%s",
+                    label, safe_shape(payload))
+            for row in parsed:
+                rows.append({"account": label, "account_entry_id": e.entry_id, **row})
+        return cast("ServiceResponse", {"count": len(rows), "payment_requests": rows, "errors": errors})
+
+    async def _request_approve_payment(call: ServiceCall) -> ServiceResponse:
+        """Create an APPROVE (pay) REQUEST for a payment request — pushes a confirm
+        notification, pays nothing. The payment runs only if the account owner taps
+        Confirm, and defaults to a dry run: the first real payment is the owner's to
+        make and tap, like the first real booking.
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        summary = f"לאשר ולשלם בקשת תשלום? (חשבון: {label})"
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="approve_payment", entry_id=entry.entry_id,
+            params={"payment_request": call.data["payment_request"]}, summary=summary,
+            dry_run=bool(call.data.get("dry_run", True)), notify_service=notify_service,
+        )
+
+    async def _request_reject_payment(call: ServiceCall) -> ServiceResponse:
+        """Create a DECLINE REQUEST for a payment request — pushes a confirm
+        notification, declines nothing until the account owner taps Confirm.
+        """
+        entry = _resolve_entry(hass, call.data.get("account"), require_explicit=True)
+        label = account_label(entry) or entry.title
+        summary = f"לדחות בקשת תשלום? (חשבון: {label})"
+        notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        return await get_manager(hass).async_create_request(
+            action="reject_payment", entry_id=entry.entry_id,
+            params={"payment_id": call.data["payment_id"]}, summary=summary,
+            dry_run=bool(call.data.get("dry_run", False)), notify_service=notify_service,
+        )
 
     async def _request_book(call: ServiceCall) -> ServiceResponse:
         """Create a booking REQUEST — pushes a confirm notification, books nothing.
@@ -341,9 +343,16 @@ def async_register_services(hass: HomeAssistant) -> None:
             else:
                 summary += f"\n⚠️ חלון הביטול עבר ({local:%d/%m %H:%M})"
         notify_service = call.data.get("notify_target") or entry.options.get(CONF_NOTIFY_SERVICE)
+        # The app sends refundToCreditCard with every cancel (default on = to the
+        # card). Carry the user's choice through; default True to match the app.
+        refund_to_credit_card = bool(call.data.get("refund_to_credit_card", True))
+        where = "לכרטיס" if refund_to_credit_card else "לארנק"
+        summary += f"\nהחזר {where}"
         return await get_manager(hass).async_create_request(
             action="cancel", entry_id=entry.entry_id,
-            params={"res_id": call.data["res_id"]}, summary=summary,
+            params={"res_id": call.data["res_id"],
+                    "refund_to_credit_card": refund_to_credit_card},
+            summary=summary,
             dry_run=bool(call.data.get("dry_run", False)), notify_service=notify_service,
         )
 
@@ -397,6 +406,18 @@ def async_register_services(hass: HomeAssistant) -> None:
     reg(DOMAIN, "query_split_payment", _query_split_payment, schema=vol.Schema({
         vol.Optional("account"): cv.string,
     }), supports_response=SupportsResponse.ONLY)
+    reg(DOMAIN, "request_approve_payment", _request_approve_payment, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Required("payment_request"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    reg(DOMAIN, "request_reject_payment", _request_reject_payment, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
+        vol.Required("payment_id"): cv.string,
+        vol.Optional("dry_run"): cv.boolean,
+        vol.Optional("notify_target"): cv.string,
+    }), supports_response=SupportsResponse.OPTIONAL)
     reg(DOMAIN, "request_book", _request_book, schema=vol.Schema({
         vol.Optional("account"): cv.string,
         vol.Optional("sport"): cv.string,
@@ -418,6 +439,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     reg(DOMAIN, "request_cancel", _request_cancel, schema=vol.Schema({
         vol.Optional("account"): cv.string,
         vol.Required("res_id"): cv.string,
+        vol.Optional("refund_to_credit_card"): cv.boolean,
         vol.Optional("dry_run"): cv.boolean,
         vol.Optional("notify_target"): cv.string,
     }), supports_response=SupportsResponse.OPTIONAL)

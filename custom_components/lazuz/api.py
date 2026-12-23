@@ -353,23 +353,40 @@ class LazuzClient:
         return await self._request(
             "GET", "/client-app/users/", params={"usersIds": user_ids})
 
-    async def async_get_reservation_partners(self, res_id: Any) -> Any:
-        """GET /client-app/reservation/partners — the participants of one
-        reservation (getReservationsPartners in the app, RestService resId
-        param), used to show a split-payment game's players and pay status.
-        Read-only.
+    async def async_get_payment_requests(self) -> Any:
+        """GET /client-app/user/subscription/payment/approve — the pending
+        payment requests shown on the app's reservations screen (its
+        getPaymentRequestes -> Payment.getSubscriptionForApproval, res_service
+        decompile). Response is the {status, data:[PaymentRequestModel]} envelope.
+        Read-only: approving or rejecting is a separate, confirmed action.
         """
-        return await self._request(
-            "GET", "/client-app/reservation/partners", params={"resId": res_id})
+        return await self._request("GET", "/client-app/user/subscription/payment/approve")
 
-    async def async_get_reservation_time_left(self, res_id: Any, club_id: Any) -> Any:
-        """GET /client-app/partner/reservations/action/time-left/ — time left to
-        pay a split/partner reservation (getReservationTimeToPay; club_id and
-        res_id params). Read-only.
+    async def async_approve_payment_request(self, payment_request: Any) -> Any:
+        """PATCH /client-app/user/payment-request/approve — APPROVE (pay) a
+        payment request (Payment.approvePaymentRequest, body {paymentRequest}).
+        MONEY-MOVING: only ever reached by a user-confirmed, non-dry-run request.
         """
         return await self._request(
-            "GET", "/client-app/partner/reservations/action/time-left/",
-            params={"club_id": club_id, "res_id": res_id})
+            "PATCH", "/client-app/user/payment-request/approve",
+            payload={"paymentRequest": payment_request})
+
+    async def async_reject_payment_request(self, payment_id: Any) -> Any:
+        """PATCH /client-app/user/payment-request/reject — decline a payment
+        request (Payment.rejectPaymentRequest, body {paymentId}). Only reached by
+        a user-confirmed request.
+        """
+        return await self._request(
+            "PATCH", "/client-app/user/payment-request/reject",
+            payload={"paymentId": payment_id})
+
+    async def async_get_payment_options(self, params: dict[str, Any]) -> Any:
+        """GET /users/payment-options/ — the payment methods available for a
+        booking (ReservationServiceImpl.getAvailablePaymentOptions, query from
+        PaymentOptionsRequest.toJson; response {status, data: AvailablePayment
+        Options{creditCard, tickets, walletCredit}}). Read-only.
+        """
+        return await self._request("GET", "/users/payment-options/", params=params)
 
     async def async_get_receipts(self, start: str, end: str) -> Any:
         return await self._request("GET", "/users/reservations/receipts/", params={"start": start, "end": end})
@@ -380,8 +397,13 @@ class LazuzClient:
             params={"reservation": json.dumps(reservation)},
         )
 
-    async def async_cancel_reservation(self, res_id: Any) -> Any:
-        return await self._request("PATCH", "/users/reservations/cancel", payload={"res_id": res_id})
+    async def async_cancel_reservation(self, res_id: Any, refund_to_credit_card: bool = True) -> Any:
+        # The app always sends refundToCreditCard alongside res_id (reservation.dart
+        # cancel; its refund screen defaults the toggle on), so mirror it 1:1.
+        # True = refund to the card, False = refund to the Lazuz wallet.
+        return await self._request(
+            "PATCH", "/users/reservations/cancel",
+            payload={"res_id": res_id, "refundToCreditCard": refund_to_credit_card})
 
     async def async_pay_reservation(self, res_id: Any, ticket_credit: Any = None) -> Any:
         return await self._request(

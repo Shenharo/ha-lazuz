@@ -206,17 +206,62 @@ query_standby:
       required: false
       selector: {text: }
 query_split_payment:
-  name: Split-payment games
+  name: Payment requests (split payment)
   description: >-
-    Return upcoming reservations marked as split-payment, each with its players
-    and the time left to pay (read-only). Paying is never done here — it stays
-    the account owner's own action.
+    Return the account's pending payment requests — split-payment "pay your
+    share" and the like — each with who, which game, the amount and the status
+    (read-only). Approving pays and rejecting declines; both are separate
+    confirmed actions (request_approve_payment / request_reject_payment), never
+    done here.
   fields:
     account:
       name: Account
       description: Limit to one account by first name / label. Omit for all accounts.
       required: false
       selector: {text: }
+request_approve_payment:
+  name: Approve (pay) a payment request — phone confirmation
+  description: >-
+    Request approval of a pending payment request. Pushes a confirm notification
+    to the account owner and pays nothing until they tap Confirm; defaults to a
+    dry run so the first real payment is theirs to make.
+  fields:
+    account:
+      name: Account
+      description: Which account (first name / label).
+      required: false
+      selector: {text: }
+    payment_request:
+      name: Payment request
+      description: The payment request id to approve (from query_split_payment).
+      required: true
+      selector: {text: }
+    dry_run:
+      name: Dry run
+      description: Default true — prepare only, never pay, until explicitly set false.
+      required: false
+      selector: {boolean: }
+request_reject_payment:
+  name: Decline a payment request — phone confirmation
+  description: >-
+    Request to decline a pending payment request. Pushes a confirm notification
+    and declines nothing until the account owner taps Confirm.
+  fields:
+    account:
+      name: Account
+      description: Which account (first name / label).
+      required: false
+      selector: {text: }
+    payment_id:
+      name: Payment id
+      description: The payment request id to decline (from query_split_payment).
+      required: true
+      selector: {text: }
+    dry_run:
+      name: Dry run
+      description: Default false — runs on confirm.
+      required: false
+      selector: {boolean: }
 request_book:
   name: Request a booking (phone confirmation)
   description: >-
@@ -281,6 +326,13 @@ request_cancel:
       required: false
       selector: {text: }
     res_id: {name: Reservation ID, required: true, selector: {text: }}
+    refund_to_credit_card:
+      name: Refund to credit card
+      description: >-
+        Where a refund goes if the reservation was paid — true to the card
+        (the app's default), false to the Lazuz wallet.
+      required: false
+      selector: {boolean: }
     dry_run:
       name: Dry run
       description: If true, a confirmed request cancels nothing (test only). Default false.

@@ -196,7 +196,17 @@ async def test_cancel_reservation_patches_cancel_endpoint():
     kwargs = sess.request.call_args.kwargs
     assert args[0] == "PATCH"
     assert args[1].endswith("/users/reservations/cancel")
-    assert kwargs["json"] == {"res_id": "R9"}
+    # The app sends refundToCreditCard alongside res_id (default on); mirror it.
+    assert kwargs["json"] == {"res_id": "R9", "refundToCreditCard": True}
+
+
+@pytest.mark.asyncio
+async def test_cancel_reservation_refund_to_wallet():
+    sess = _session_returning(_FakeResp(200, '{"ok":1}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_cancel_reservation("R9", refund_to_credit_card=False)
+    assert sess.request.call_args.kwargs["json"] == {
+        "res_id": "R9", "refundToCreditCard": False}
 
 
 @pytest.mark.asyncio
@@ -227,29 +237,52 @@ async def test_get_users_by_ids_hits_users_endpoint():
 
 
 @pytest.mark.asyncio
-async def test_get_reservation_partners_hits_partners_endpoint():
+async def test_get_payment_requests_hits_subscription_approve_endpoint():
+    # Real list source (getPaymentRequestes -> getSubscriptionForApproval).
     sess = _session_returning(_FakeResp(200, '{"status": true, "data": []}'))
     c = LazuzClient(sess, "https://x", access_token="AT")
-    out = await c.async_get_reservation_partners("R7")
+    out = await c.async_get_payment_requests()
     assert out == {"status": True, "data": []}
     args = sess.request.call_args[0]
-    kwargs = sess.request.call_args.kwargs
     assert args[0] == "GET"
-    assert args[1].endswith("/client-app/reservation/partners")
-    assert kwargs["params"] == {"resId": "R7"}
-    assert kwargs["headers"]["Authorization"] == "Bearer AT"
+    assert args[1].endswith("/client-app/user/subscription/payment/approve")
+    assert sess.request.call_args.kwargs["headers"]["Authorization"] == "Bearer AT"
 
 
 @pytest.mark.asyncio
-async def test_get_reservation_time_left_hits_time_left_endpoint():
-    sess = _session_returning(_FakeResp(200, '{"status": true, "data": {}}'))
+async def test_approve_payment_request_patches_approve_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"status": true}'))
     c = LazuzClient(sess, "https://x", access_token="AT")
-    await c.async_get_reservation_time_left("R7", "136")
+    await c.async_approve_payment_request("PR1")
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "PATCH"
+    assert args[1].endswith("/client-app/user/payment-request/approve")
+    assert kwargs["json"] == {"paymentRequest": "PR1"}
+
+
+@pytest.mark.asyncio
+async def test_reject_payment_request_patches_reject_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"status": true}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_reject_payment_request("PR2")
+    args = sess.request.call_args[0]
+    kwargs = sess.request.call_args.kwargs
+    assert args[0] == "PATCH"
+    assert args[1].endswith("/client-app/user/payment-request/reject")
+    assert kwargs["json"] == {"paymentId": "PR2"}
+
+
+@pytest.mark.asyncio
+async def test_get_payment_options_hits_payment_options_endpoint():
+    sess = _session_returning(_FakeResp(200, '{"status": true, "data": {"creditCard": null}}'))
+    c = LazuzClient(sess, "https://x", access_token="AT")
+    await c.async_get_payment_options({"club_id": "136", "date": "2026-12-25"})
     args = sess.request.call_args[0]
     kwargs = sess.request.call_args.kwargs
     assert args[0] == "GET"
-    assert args[1].endswith("/client-app/partner/reservations/action/time-left/")
-    assert kwargs["params"] == {"club_id": "136", "res_id": "R7"}
+    assert args[1].endswith("/users/payment-options/")
+    assert kwargs["params"] == {"club_id": "136", "date": "2026-12-25"}
 
 
 @pytest.mark.asyncio

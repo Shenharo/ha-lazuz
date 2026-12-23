@@ -10,13 +10,13 @@ from custom_components.lazuz._parse import (
     envelope_rows,
     has_payload_data,
     safe_shape,
-    split_participants,
     standby_entries,
     without_private,
     parse_dt,
     parse_users,
     parse_wallets,
     partner_rows,
+    payment_requests,
     reservation_booker_id,
     reservation_cancel_until,
     reservation_end,
@@ -106,17 +106,33 @@ def test_standby_entries_envelope_and_fields():
     assert standby_entries(None) == []
 
 
-def test_split_participants_name_and_scrub():
+def test_payment_requests_model_fields_and_pii_scrub():
+    # Real shape (GET /client-app/user/subscription/payment/approve): {status,
+    # data:[PaymentRequestModel]} (models/payment_request.dart). name + lName is
+    # the player; phone/address must never be kept.
     env = {"status": True, "data": [
-        {"first_name": "דנה", "last_name": "כהן", "paid": 1, "amount": 25,
-         "phone": "+972500000000", "email": "x@y.com"},
+        {"id": 55, "resId": 700123, "club_id": 136, "clubName": "Test Club",
+         "resTitle": "Court 1", "name": "Testy", "lName": "Tester", "price": 25,
+         "singlePrice": 25, "numberOfPayment": 1, "status": "pending",
+         "phone": "+972500000000", "address": "somewhere", "email": "x@y.com"},
     ]}
-    rows = split_participants(env)
-    assert rows[0]["name"] == "דנה כהן"
-    assert rows[0]["paid"] == 1
-    assert rows[0]["amount"] == 25.0
-    assert "phone" not in rows[0]["raw"] and "email" not in rows[0]["raw"]
-    assert split_participants(None) == []
+    rows = payment_requests(env)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["request_id"] == 55
+    assert r["res_id"] == 700123
+    assert r["club_id"] == 136
+    assert r["club_name"] == "Test Club"
+    assert r["title"] == "Court 1"
+    assert r["player"] == "Testy Tester"
+    assert r["amount"] == 25.0
+    assert r["installments"] == 1
+    assert r["status"] == "pending"
+    # PII must be scrubbed from raw.
+    for k in ("phone", "address", "email"):
+        assert k not in r["raw"]
+    assert payment_requests({"status": True, "data": []}) == []
+    assert payment_requests(None) == []
 
 
 def test_reservation_cancel_until():

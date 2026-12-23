@@ -44,7 +44,7 @@ class PendingAction:
     """One booking/cancellation awaiting the user's phone confirmation."""
 
     request_id: str
-    action: str          # "book" | "cancel"
+    action: str          # "book" | "cancel" | "approve_payment" | "reject_payment"
     entry_id: str        # which account acts (its token is the only one used)
     params: dict[str, Any]
     summary: str
@@ -263,31 +263,33 @@ async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
         except LazuzError as err:
             _LOGGER.debug("court lookup for booking failed: %s", err)
 
-    # Booking settings carry both the charge options and the cancellation window;
-    # the app loads them when you open the booking screen, so one fetch here is
-    # app-faithful (no extra call) and feeds both.
     if p.get("club_id"):
+        # Cancellation window: the app reads cancelation_time from club-settings
+        # (verified against the APK: results.cancelation_time), so fetch it there.
         try:
-            settings = await client.async_booking_settings(p["club_id"])
+            hours = cancelation_hours(await client.async_club_settings(p["club_id"]))
         except LazuzError as err:
-            _LOGGER.debug("booking-settings lookup failed: %s", err)
+            _LOGGER.debug("club-settings lookup failed: %s", err)
         else:
-            if p.get("chargingTypeId") in (None, ""):
-                ct, is_paid = _charging_default(settings)
-                if ct is not None:
-                    p["chargingTypeId"] = ct
-                if is_paid is not None:
-                    p.setdefault("is_paid_reservation", is_paid)
-            hours = cancelation_hours(settings)
-            if hours is None:
-                # cancelation_time lives in the club-settings endpoint, not the
-                # booking/settings (payment) one; fetch it the way the app reads it.
-                try:
-                    hours = cancelation_hours(await client.async_club_settings(p["club_id"]))
-                except LazuzError as err:
-                    _LOGGER.debug("club-settings lookup failed: %s", err)
             if hours is not None:
                 p.setdefault("cancelation_hours", hours)
+        # Payment methods for a booking come from /users/payment-options/ in the
+        # app (AvailablePaymentOptions: creditCard / tickets / walletCredit), NOT
+        # from a per-club settings endpoint. Fetch them best-effort for reference.
+        # The charge type is NOT derived here, so the guard keeps a real booking
+        # blocked until a chargingTypeId is supplied — the exact payment combo
+        # (and the full PaymentOptionsRequest query) is confirmed only by the
+        # first real booking.
+        try:
+            opts_query = {k: p.get(k) for k in ("club_id", "court_id", "date", "duration")}
+            opts = await client.async_get_payment_options(
+                {k: v for k, v in opts_query.items() if v is not None})
+            data = opts.get("data") if isinstance(opts, dict) else None
+            if isinstance(data, dict):
+                p.setdefault("payment_options", {
+                    k: data.get(k) for k in ("creditCard", "tickets", "walletCredit")})
+        except LazuzError as err:
+            _LOGGER.debug("payment-options lookup failed: %s", err)
 
     if p.get("price") in (None, "") and p.get("club_id") and start:
         try:
@@ -440,8 +442,20 @@ class LazuzBookingManager:
             return None
         client = entry.runtime_data.client
         if req.action == "cancel":
-            result = await client.async_cancel_reservation(req.params["res_id"])
+            result = await client.async_cancel_reservation(
+                req.params["res_id"], req.params.get("refund_to_credit_card", True))
             _LOGGER.info("Lazuz cancellation executed after user confirmation")
+            return result
+        if req.action == "reject_payment":
+            result = await client.async_reject_payment_request(req.params["payment_id"])
+            _LOGGER.info("Lazuz payment request rejected after user confirmation")
+            return result
+        if req.action == "approve_payment":
+            if req.dry_run:
+                _LOGGER.info("Lazuz DRY-RUN payment approval confirmed — nothing paid")
+                return {"dry_run": True, "would_approve": req.params.get("payment_request")}
+            result = await client.async_approve_payment_request(req.params["payment_request"])
+            _LOGGER.info("Lazuz payment request APPROVED (paid) after user confirmation")
             return result
         if req.action == "book":
             payload = build_reservation_payload(req.params)
