@@ -6,7 +6,9 @@ from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import LazuzClient
 from .booking import get_manager
@@ -20,13 +22,31 @@ from .const import (
 )
 from .coordinator import LazuzCoordinator
 from .models import LazuzConfigEntry, LazuzRuntimeData
-from .services import async_register_services, async_unregister_services
+from .services import async_register_services
 
 __all__ = ["LazuzConfigEntry", "LazuzRuntimeData"]
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CALENDAR, Platform.SENSOR]
+
+# This integration is configured only through the UI (config entries); it has no
+# YAML schema of its own.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the Lazuz services once, at the component level.
+
+    Services are registered here, not in async_setup_entry, so they exist for
+    the whole life of Home Assistant — even while an entry is reloading, and
+    even if an entry's first refresh fails because the Lazuz server is briefly
+    unreachable at startup. A service called while no account entry is loaded
+    raises a clear ServiceValidationError (see _resolve), instead of the old
+    "service not found" that appeared during the reload window.
+    """
+    async_register_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bool:
@@ -76,7 +96,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> boo
 
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     get_manager(hass).async_setup()
-    async_register_services(hass)
     return True
 
 
@@ -92,8 +111,11 @@ def _options_changed(previous: Any, current: Any) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: LazuzConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    # Services are NOT removed here: they are registered once at the component
+    # level (async_setup) and must outlive any single entry's reload. Only the
+    # booking manager (per-instance bus listener) is torn down with the last
+    # entry.
     if not hass.config_entries.async_loaded_entries(DOMAIN):
-        async_unregister_services(hass)
         mgr = hass.data.get(DOMAIN, {}).pop("booking", None)
         if mgr is not None:
             mgr.async_unload()

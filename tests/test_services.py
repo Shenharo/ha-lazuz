@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.lazuz._resolve import (
     _account_labels,
@@ -119,6 +119,15 @@ def test_no_accounts_loaded_raises():
     hass = _hass([])
     with pytest.raises(HomeAssistantError):
         _resolve_entry(hass, None)
+
+
+def test_no_accounts_loaded_raises_service_validation_error():
+    # Services now live at the component level and always exist, so a call made
+    # while no entry is loaded must surface as a clean ServiceValidationError
+    # (shown to the user), not the old "service not found" from the reload gap.
+    hass = _hass([])
+    with pytest.raises(ServiceValidationError):
+        _resolve_entry(hass, None, require_explicit=True)
 
 
 def test_account_labels_lists_all():

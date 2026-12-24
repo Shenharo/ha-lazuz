@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ._parse import (
@@ -75,7 +75,11 @@ def _resolve_entry(
     """
     entries = _loaded_entries(hass)
     if not entries:
-        raise HomeAssistantError("No configured Lazuz account is loaded")
+        # The services live at the component level now, so they always exist;
+        # being called while no account entry is loaded is a user-facing
+        # validation error, not a crash. (ServiceValidationError subclasses
+        # HomeAssistantError.)
+        raise ServiceValidationError("No configured Lazuz account is loaded")
     if account not in (None, ""):
         acc = str(account).strip().lower()
         matches = [e for e in entries if acc and _matches_account(e, acc)]
