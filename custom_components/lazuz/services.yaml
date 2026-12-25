@@ -67,6 +67,17 @@ find_court:
       required: false
       example: true
       selector: {boolean: }
+    with_price:
+      name: Include the account's price
+      description: >-
+        Fill each club's price via check-price when the availability list has
+        none — one read per such club, the price THIS account would pay. Off by
+        default (a plain or nearby search keeps the app's call pattern); turn it
+        on for a per-account view of a few clubs. A price that can't be read is
+        left out, never replaced by a stand-in.
+      required: false
+      example: true
+      selector: {boolean: }
     lat:
       name: Latitude
       description: Latitude to search near. Omit to use Home Assistant's home location.

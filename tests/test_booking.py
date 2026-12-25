@@ -461,3 +461,42 @@ async def test_prepare_booking_drops_supplied_price_when_check_price_fails():
               "start_time": "20:00", "duration": "60", "price": "60"}
     p = await booking.prepare_booking(entry, params)
     assert p["price"] is None
+
+
+@pytest.mark.asyncio
+async def test_attach_prices_per_club_fills_null_price_once_per_club():
+    # One check-price call per club that has no price; the result is applied to
+    # all that club's slots. A club that already has a price is left untouched.
+    client = SimpleNamespace(async_check_price=AsyncMock(return_value={"price": 10}))
+    entry = SimpleNamespace(data={CONF_USER: {"user_id": 99}},
+                            runtime_data=SimpleNamespace(client=client))
+    options = [
+        {"club_id": "136", "court_id": 632, "court_type": 3, "time": "10:00", "duration": "60", "price": None},
+        {"club_id": "136", "court_id": 632, "court_type": 3, "time": "11:00", "duration": "60", "price": None},
+        {"club_id": "270", "court_id": 1880, "court_type": 9, "time": "12:00", "duration": "60", "price": 198},
+    ]
+    await booking.attach_prices_per_club(entry, options, "2026-12-26")
+    assert all(o["price"] == 10 for o in options if o["club_id"] == "136")
+    assert [o for o in options if o["club_id"] == "270"][0]["price"] == 198
+    assert client.async_check_price.await_count == 1  # 136 only; 270 already priced
+
+
+@pytest.mark.asyncio
+async def test_attach_prices_leaves_none_when_check_price_fails():
+    # No price comes back -> the slots keep None (shown as nothing, no stand-in).
+    client = SimpleNamespace(async_check_price=AsyncMock(side_effect=LazuzApiError("x")))
+    entry = SimpleNamespace(data={CONF_USER: {"user_id": 99}},
+                            runtime_data=SimpleNamespace(client=client))
+    options = [{"club_id": "136", "court_id": 632, "court_type": 3,
+                "time": "10:00", "duration": "60", "price": None}]
+    await booking.attach_prices_per_club(entry, options, "2026-12-26")
+    assert options[0]["price"] is None
+
+
+@pytest.mark.asyncio
+async def test_price_for_slot_none_without_a_time():
+    client = SimpleNamespace(async_check_price=AsyncMock(return_value={"price": 10}))
+    entry = SimpleNamespace(data={CONF_USER: {"user_id": 5}},
+                            runtime_data=SimpleNamespace(client=client))
+    assert await booking.price_for_slot(entry, {"club_id": "136"}, "2026-12-26") is None
+    assert client.async_check_price.await_count == 0  # no time -> no call
