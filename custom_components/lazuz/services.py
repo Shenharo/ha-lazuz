@@ -69,7 +69,15 @@ def async_register_services(hass: HomeAssistant) -> None:
         return
 
     async def _find_court(call: ServiceCall) -> ServiceResponse:
-        rt = _first_runtime(hass)
+        # Which courts are free is the same for everyone, but the PRICE is
+        # per-account (the app shows ClubSlots.rentPrice, which the server
+        # personalises to the logged-in user: a member of a municipal club sees
+        # the subsidised price, a non-member sees the general one or none). So
+        # when a viewer is named — e.g. a per-account dashboard — fetch as that
+        # account, so its prices are the viewer's own. Without one, any loaded
+        # account is fine for a plain availability search.
+        account = call.data.get("account")
+        rt = _resolve_runtime(hass, account) if account else _first_runtime(hass)
         client, coordinator = rt.client, rt.coordinator
         sport = call.data.get("sport")
         date = call.data["date"]
@@ -375,6 +383,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     reg = hass.services.async_register
     reg(DOMAIN, "find_court", _find_court, schema=vol.Schema({
+        vol.Optional("account"): cv.string,
         vol.Optional("sport"): cv.string,
         vol.Required("date"): cv.string,
         vol.Optional("time_from"): cv.string,

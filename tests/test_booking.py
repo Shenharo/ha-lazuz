@@ -429,3 +429,35 @@ async def test_prepare_booking_is_soft_on_api_errors():
     assert p["client_id"] == 5 and p["end_time"] == "21:00"
     # unresolved values keep a real booking blocked
     assert booking._missing_for_real_booking(p)
+
+
+@pytest.mark.asyncio
+async def test_prepare_booking_overrides_supplied_price_with_check_price():
+    # A caller's price (e.g. a dashboard's indicative number) must never win over
+    # the real per-account price: the confirmation has to show what this account
+    # actually pays. check-price returns 35; the passed 999 is discarded.
+    entry = _entry_with_client(price_resp={"price": 35})
+    params = {"club_id": "136", "court_type": "3", "date": "2026-12-22",
+              "start_time": "20:00", "duration": "60", "price": "999"}
+    p = await booking.prepare_booking(entry, params)
+    assert p["price"] == 35
+
+
+@pytest.mark.asyncio
+async def test_prepare_booking_drops_supplied_price_when_check_price_fails():
+    # If the real price can't be fetched, show no price rather than a possibly
+    # wrong supplied one — the confirmation then says the price is unknown.
+    client = SimpleNamespace(
+        async_available_slots=AsyncMock(
+            return_value={"courts": [{"courtId": 501, "availbleTimeSlot": ["20:00:00"]}]}),
+        async_booking_settings=AsyncMock(return_value={}),
+        async_club_settings=AsyncMock(return_value={"cancelation_time": 3}),
+        async_get_payment_options=AsyncMock(return_value={"data": {}}),
+        async_check_price=AsyncMock(side_effect=LazuzApiError("x")),
+    )
+    entry = SimpleNamespace(data={CONF_USER: {"user_id": 7}},
+                            runtime_data=SimpleNamespace(client=client))
+    params = {"club_id": "136", "court_type": "3", "date": "2026-12-22",
+              "start_time": "20:00", "duration": "60", "price": "60"}
+    p = await booking.prepare_booking(entry, params)
+    assert p["price"] is None

@@ -300,14 +300,20 @@ async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
         except LazuzError as err:
             _LOGGER.debug("payment-options lookup failed: %s", err)
 
-    if p.get("price") in (None, "") and p.get("club_id") and start:
+    # The price is per-account and per-slot: the app always asks the server
+    # (check-price) for the price THIS account pays, which reflects membership.
+    # A caller-supplied price (e.g. a dashboard's indicative number) is never
+    # trusted for the booking confirmation — we fetch the real one and let it
+    # win. If check-price can't be reached we drop the supplied value rather
+    # than show a possibly-wrong number as if it were real; the confirmation
+    # then says the price is unknown.
+    if p.get("club_id") and start:
         try:
             reservation = build_reservation_payload(p)["reservation"]
-            price = _extract_price(await client.async_check_price(reservation))
-            if price is not None:
-                p["price"] = price
+            p["price"] = _extract_price(await client.async_check_price(reservation))
         except LazuzError as err:
             _LOGGER.debug("check-price lookup failed: %s", err)
+            p["price"] = None
 
     return p
 
