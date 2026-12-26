@@ -318,63 +318,6 @@ async def prepare_booking(entry: Any, params: dict[str, Any]) -> dict[str, Any]:
     return p
 
 
-async def price_for_slot(entry: Any, slot: dict[str, Any], date: Any) -> Any:
-    """The account's own price for one availability slot, via check-price.
-
-    GET /users/reservations/actions/check-price is a pure price query (verified
-    a Dio GET in the app: no booking, no hold, no account side effect). Returns
-    the price this account would pay for the slot, or None if it can't be read.
-    """
-    start = slot.get("time")
-    if not start:
-        return None
-    p: dict[str, Any] = {
-        "club_id": slot.get("club_id"),
-        "court_id": slot.get("court_id"),
-        "court_type": slot.get("court_type"),
-        "date": date,
-        "start_date": date,
-        "end_date": date,
-        "start_time": start,
-        "end_time": _plus_minutes(start, slot.get("duration", 60)),
-        "duration": slot.get("duration", 60),
-    }
-    uid = _account_user_id(entry)
-    if uid is not None:
-        p["user_id"] = uid
-        p["client_id"] = uid
-        p["created_by_user"] = uid
-    try:
-        reservation = build_reservation_payload(p)["reservation"]
-        return _extract_price(await entry.runtime_data.client.async_check_price(reservation))
-    except LazuzError as err:
-        _LOGGER.debug("check-price for club %s failed: %s", slot.get("club_id"), err)
-        return None
-
-
-async def attach_prices_per_club(entry: Any, options: list[dict[str, Any]], date: Any) -> None:
-    """Fill a per-club price for clubs whose availability carried none.
-
-    The availability list often has no price (the server does not put one there;
-    the app only learns the price when you go to book). To show a real price, ask
-    check-price ONCE per club — a representative slot, the account's own price —
-    and apply it to that club's slots. Clubs that already have a price are left as
-    they are, and a club whose price can't be read keeps None (shown as nothing,
-    never a stand-in). Mutates ``options`` in place.
-    """
-    by_club: dict[Any, list[dict[str, Any]]] = {}
-    for o in options:
-        by_club.setdefault(o.get("club_id"), []).append(o)
-    for opts in by_club.values():
-        if any(o.get("price") not in (None, "") for o in opts):
-            continue
-        price = await price_for_slot(entry, opts[0], date)
-        if price is None:
-            continue
-        for o in opts:
-            o["price"] = price
-
-
 class LazuzBookingManager:
     """Holds pending confirmation requests and executes only confirmed ones."""
 

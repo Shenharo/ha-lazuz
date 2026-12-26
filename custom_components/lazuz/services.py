@@ -41,7 +41,6 @@ from ._search import (
     search_nearby,
 )
 from .booking import (
-    attach_prices_per_club,
     confirmation_service,
     get_manager,
     prepare_booking,
@@ -136,12 +135,6 @@ def async_register_services(hass: HomeAssistant) -> None:
         # plain search keeps the app's exact call pattern.
         if call.data.get("with_cancellation") and options:
             await enrich_cancellation(client, options, clubs_found, date)
-        # Opt-in: fill the account's own price per club via check-price (one call
-        # per club) when the availability list carried none. Off by default so a
-        # plain/nearby search keeps the app's exact call pattern; the per-account
-        # dashboard turns it on for its handful of clubs.
-        if call.data.get("with_price") and options:
-            await attach_prices_per_club(entry, options, date)
         return cast("ServiceResponse", {
             "query": {"sport": sport, "court_type": court_type, "category": category, "date": date,
                       "time_from": time_from, "time_to": time_to, "duration": duration,
@@ -408,7 +401,6 @@ def async_register_services(hass: HomeAssistant) -> None:
         vol.Optional("lng"): vol.Coerce(float),
         vol.Optional("check_nearest"): vol.Coerce(int),
         vol.Optional("with_cancellation"): cv.boolean,
-        vol.Optional("with_price"): cv.boolean,
     }), supports_response=SupportsResponse.ONLY)
     reg(DOMAIN, "query_availability", _query_availability, schema=vol.Schema({
         vol.Required("club_id"): cv.string, vol.Required("date"): cv.string,
